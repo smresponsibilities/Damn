@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0b0d">
+<meta name="description" content="A zero-dependency Rust crate that just responds with damn. Smash some DAMNs.">
+<title>damn — one word, zero dependencies</title>
+<style>
+:root{color-scheme:dark;--hot:#ff4b1f;--bg:#0b0b0d}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;font-family:Impact,'Arial Black',system-ui,sans-serif}
+body{min-height:100svh;overflow:hidden;background:var(--bg);color:white;display:grid;place-items:center;cursor:crosshair}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle at 50% 45%,#36140e 0%,transparent 60%),repeating-linear-gradient(0deg,transparent 0 39px,#ffffff05 40px),repeating-linear-gradient(90deg,transparent 0 39px,#ffffff05 40px)}
+.hero{position:relative;z-index:100;text-align:center;width:min(90vw,630px);padding:clamp(1.4rem,5vw,3rem);border:2px solid var(--hot);border-radius:16px;background:#0b0b0de8;box-shadow:0 0 75px #ff4b1f30;backdrop-filter:blur(8px)}
+.eyebrow{font:700 .75rem/1.5 monospace;letter-spacing:.22em;color:#ff9a79}
+h1{font-size:clamp(5rem,17vw,10rem);line-height:.95;letter-spacing:.035em;color:var(--hot);text-shadow:5px 5px 0 white;margin:.5rem 0 1.2rem}
+p{font:1rem/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;color:#d4d4d8;margin:0 0 1.5rem}
+.install{display:flex;align-items:center;justify-content:space-between;gap:1rem;width:100%;max-width:390px;margin:0 auto 1.3rem;padding:1rem;border:1px solid #52525b;border-radius:9px;background:#18181b;color:#86efac;font:700 1rem monospace;cursor:pointer}
+.install:hover,.install:focus-visible{border-color:var(--hot)}.hint{font-size:.7rem;color:#a1a1aa}
+.controls{display:flex;gap:.8rem;justify-content:center;flex-wrap:wrap}
+button{font-family:inherit;cursor:pointer} .action{padding:.85rem 1.5rem;border:0;border-radius:7px;font-size:1.2rem;letter-spacing:.04em}
+.action:active{transform:translateY(3px)}.smash{background:var(--hot);color:white;box-shadow:0 5px #8f210c}.clear{background:#303036;color:white;box-shadow:0 5px #111}
+.counter{margin-top:1.5rem;font: .8rem/1.6 monospace;color:#a1a1aa}.counter strong{color:#fff}
+.links{display:flex;gap:1.4rem;justify-content:center;margin-top:1rem;font: .8rem monospace}.links a{color:#fbb8a4}
+.stamp{position:fixed;z-index:10;pointer-events:none;font-weight:900;white-space:nowrap;line-height:1;text-shadow:5px 5px #000;animation:impact .25s cubic-bezier(.16,1,.3,1) both}
+.ring{position:fixed;z-index:5;pointer-events:none;width:25px;height:25px;border:4px solid #ff4b1f;border-radius:50%;animation:ring .45s ease-out forwards}
+@keyframes impact{from{transform:translate(-50%,-50%) rotate(var(--r)) scale(4);opacity:0;filter:blur(5px)}to{transform:translate(-50%,-50%) rotate(var(--r)) scale(1);opacity:.96;filter:blur(0)}}
+@keyframes ring{from{transform:translate(-50%,-50%) scale(.2);opacity:1}to{transform:translate(-50%,-50%) scale(9);opacity:0}}
+@keyframes shake{0%,100%{translate:0 0}25%{translate:-7px 5px}50%{translate:8px -6px}75%{translate:-5px -4px}}
+.shaking .hero{animation:shake .2s ease-out}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.001ms!important;transition-duration:.001ms!important}}
+@media(max-width:480px){.hero{padding:1.5rem 1rem}.action{font-size:1rem}.install{font-size:.82rem}}
+</style>
+</head>
+<body>
+<main class="hero" id="hero">
+<div class="eyebrow">THE MOST IMPORTANT RUST CRATE</div>
+<h1>DAMN.</h1>
+<p>Blazingly fast. Memory-safe. Zero dependencies.<br>Just responds with "damn".</p>
+<button class="install" id="copy" type="button" aria-label="Copy cargo add damn"><span>$ cargo add damn</span><span class="hint" id="hint">COPY</span></button>
+<div class="controls"><button class="action smash" id="smash" type="button">SMASH DAMN</button><button class="action clear" id="clear" type="button">CLEAR</button></div>
+<div class="counter">Click anywhere. Damns smashed: <strong id="count">0</strong><br>Press SPACE for maximum damn.</div>
+<div class="links"><a href="https://github.com/smresponsibilities/Damn">GITHUB</a><a href="https://crates.io/crates/damn">CRATES.IO</a></div>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const colors=['#ff4b1f','#ffea00','#fff','#ff0055','#00e5ff','#ff7b00'];
+const stamps=[];let count=0,shakeTimer=0;
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+function smash(x,y){
+  count++;$('count').textContent=count;
+  const stamp=document.createElement('div');stamp.className='stamp';stamp.textContent='DAMN';
+  stamp.style.left=x+'px';stamp.style.top=y+'px';
+  stamp.style.fontSize=(40+Math.random()*65)+'px';
+  stamp.style.color=colors[Math.floor(Math.random()*colors.length)];
+  stamp.style.setProperty('--r',(Math.random()*50-25)+'deg');
+  document.body.append(stamp);stamps.push(stamp);
+  if(stamps.length>60)stamps.shift().remove();
+  if(!reduced.matches){
+    const ring=document.createElement('div');ring.className='ring';
+    ring.style.left=x+'px';ring.style.top=y+'px';document.body.append(ring);
+    ring.addEventListener('animationend',()=>ring.remove(),{once:true});
+    $('hero').classList.remove('shaking');
+    void $('hero').offsetWidth;
+    $('hero').classList.add('shaking');
+    clearTimeout(shakeTimer);shakeTimer=setTimeout(()=>$('hero').classList.remove('shaking'),220);
+  }
+}
+function randomSmash(){const margin=55;smash(margin+Math.random()*Math.max(1,innerWidth-margin*2),margin+Math.random()*Math.max(1,innerHeight-margin*2))}
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('#hero'))smash(e.clientX,e.clientY)});
+$('smash').addEventListener('click',randomSmash);
+$('clear').addEventListener('click',()=>{stamps.splice(0).forEach(el=>el.remove());document.querySelectorAll('.ring').forEach(el=>el.remove());count=0;$('count').textContent='0'});
+$('copy').addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText('cargo add damn');$('hint').textContent='COPIED!'}
+  catch{$('hint').textContent='SELECT COMMAND';}
+  setTimeout(()=>$('hint').textContent='COPY',1600);
+});
+document.addEventListener('keydown',e=>{if(e.code==='Space'&&!e.repeat&&!['BUTTON','INPUT','TEXTAREA'].includes(document.activeElement.tagName)){e.preventDefault();randomSmash()}});
+if(!reduced.matches){setTimeout(()=>smash(innerWidth*.17,innerHeight*.23),350);setTimeout(()=>smash(innerWidth*.83,innerHeight*.77),800)}
+</script>
+</body>
+</html>
