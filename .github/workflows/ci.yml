@@ -75,6 +75,8 @@ jobs:
           "$BIN" --text --random --count 3
           test "$("$BIN" --text --loud)" = "DAMN"
           "$BIN" --duration 0
+          if "$BIN" --duration 1e300 >/dev/null 2>&1; then echo "Oversized duration unexpectedly accepted" >&2; exit 1; fi
+          if "$BIN" --min-size 200 --max-size 50 --text >/dev/null 2>&1; then echo "Inverted font bounds unexpectedly accepted" >&2; exit 1; fi
           if "$BIN" --count 0; then echo "Expected --count 0 to fail" >&2; exit 1; fi
       - name: Linux headless overlay fails cleanly
         if: runner.os == 'Linux'
