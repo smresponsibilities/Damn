@@ -1,8 +1,8 @@
 [package]
-name = "damn"
+name = "just-damn"
 version = "0.1.0"
 edition = "2021"
-description = "A blazingly fast, zero-dependency, memory-safe crate that just responds with damn."
+description = "A blazingly fast, zero-dependency crate that responds with damn and throws damn on your UI."
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/smresponsibilities/Damn"
