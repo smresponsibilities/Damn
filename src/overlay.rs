@@ -70,6 +70,29 @@ mod imp {
         fn TranslateMessage(msg: *const Msg) -> i32;
         fn DispatchMessageW(msg: *const Msg) -> isize;
     }
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateSolidBrush(color: u32) -> isize;
+        fn DeleteObject(object: isize) -> i32;
+        fn SetTextColor(dc: isize, color: u32) -> u32;
+        fn SetBkMode(dc: isize, mode: i32) -> i32;
+        fn CreateFontW(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, output: u32, clip: u32, quality: u32, pitch: u32, face: *const u16) -> isize;
+        fn SelectObject(dc: isize, object: isize) -> isize;
+        fn TextOutW(dc: isize, x: i32, y: i32, text: *const u16, len: i32) -> i32;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetDC(hwnd: isize) -> isize;
+        fn ReleaseDC(hwnd: isize, dc: isize) -> i32;
+        fn FillRect(dc: isize, rect: *const Rect, brush: isize) -> i32;
+    }
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
     #[link(name = "kernel32")]
     extern "system" {
         fn GetModuleHandleW(name: *const u16) -> isize;
@@ -161,6 +184,25 @@ mod imp {
             ShowWindow(hwnd, if c.click_through { 4 } else { 5 });
             ESC_REQUESTED.store(false, std::sync::atomic::Ordering::Relaxed);
             let start = Instant::now();
+            let width = GetSystemMetrics(0);
+            let height = GetSystemMetrics(1);
+            let dc = GetDC(hwnd);
+            if dc == 0 {
+                DestroyWindow(hwnd);
+                return Err(io::Error::last_os_error());
+            }
+            let brush = CreateSolidBrush(if c.opaque { 0x0009090b } else { 0x00010101 });
+            if brush == 0 {
+                ReleaseDC(hwnd, dc);
+                DestroyWindow(hwnd);
+                return Err(io::Error::last_os_error());
+            }
+            let bounds = Rect { left: 0, top: 0, right: width, bottom: height };
+            SetBkMode(dc, 1);
+            SetTextColor(dc, 0x00172eff);
+            let face = wide("Arial");
+            let mut last_draw = Instant::now() - c.interval;
+            let mut hit = 0usize;
             let mut msg: Msg = std::mem::zeroed();
             while start.elapsed() < c.duration
                 && !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed)
@@ -172,8 +214,30 @@ mod imp {
                 if c.esc_to_exit && GetAsyncKeyState(27) < 0 {
                     break;
                 }
+                if last_draw.elapsed() >= c.interval && hit < c.max_hits {
+                    if hit == 0 || c.opaque {
+                        FillRect(dc, &bounds, brush);
+                    }
+                    let word = crate::damn_variant(c.variant, c.loud.unwrap_or(true));
+                    let wide_word: Vec<u16> = word.encode_utf16().collect();
+                    let size_span = c.max_font_size.saturating_sub(c.min_font_size);
+                    let size = c.min_font_size + ((hit as u32 * 37) % (size_span + 1));
+                    let font = CreateFontW(-(size as i32), 0, 0, 0, 900, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr());
+                    if font != 0 {
+                        let previous = SelectObject(dc, font);
+                        let x = ((hit as i32 * 239 + 71) % width.max(1)).min(width.saturating_sub(1));
+                        let y = ((hit as i32 * 151 + 49) % height.max(1)).min(height.saturating_sub(1));
+                        TextOutW(dc, x, y, wide_word.as_ptr(), wide_word.len() as i32);
+                        SelectObject(dc, previous);
+                        DeleteObject(font);
+                    }
+                    hit += 1;
+                    last_draw = Instant::now();
+                }
                 std::thread::sleep(Duration::from_millis(33));
             }
+            DeleteObject(brush);
+            ReleaseDC(hwnd, dc);
             if !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) {
                 DestroyWindow(hwnd);
             }
