@@ -26,6 +26,7 @@ public static class JDInteractive {
  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+ [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd,out RECT r);
  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd,IntPtr dc);
@@ -123,13 +124,27 @@ try {
  $base=ReadClicks
  Write-Host "interactive_baseline_clicks=$base"
  if($base -lt 1){throw "Baseline target did not receive SendInput click"}
+ if(![JDInteractive]::SetWindowPos($targetHwnd,[IntPtr]::Zero,0,0,0,0,0x0043)){throw "Target SetWindowPos failed"}
+ $pre=[JDInteractive]::Capture($targetHwnd,(Join-Path $ShotDir "$Prefix-win-pre-overlay.png"))
+ Write-Host "interactive_pre_blue=$($pre[1])"
+ if($pre[1] -lt 5000){throw "Target blue pixels missing before overlay"}
  ResetClicks
- $p=Start-Process -FilePath $Bin -ArgumentList @("--duration","12","--interval","120") -PassThru
+ $p=Start-Process -FilePath $Bin -ArgumentList @("--duration","12","--interval","120") -NoNewWindow -PassThru
  try {
-  $hwnd=WaitOverlay;Start-Sleep -Milliseconds 1100
+  $hwnd=WaitOverlay
+  if(![JDInteractive]::SetWindowPos($targetHwnd,[IntPtr]::Zero,0,0,0,0,0x0043)){throw "Target Z-order adjustment failed"}
+  Start-Sleep -Milliseconds 1100
   $png=Join-Path $ShotDir "$Prefix-win-clickthrough-over-app.png"
   $pixels=[JDInteractive]::Capture($hwnd,$png)
   Write-Host "interactive_transparent_fg=$($pixels[0]) underlying_blue=$($pixels[1])"
+  if($pixels[1] -lt 5000){Write-Host "Transparent over-app blue below threshold; inspecting RGB distribution"
+   $rect=New-Object JDInteractive+RECT
+   if([JDInteractive]::GetWindowRect($targetHwnd,[ref]$rect)){
+    $top=Join-Path $ShotDir "$Prefix-win-blue-diagnostic.png"
+    $sample=[JDInteractive]::Capture($targetHwnd,$top)
+    Write-Host "interactive_target_rect_blue=$($sample[1]) diagnostic=$top"
+   }
+  }
   if($pixels[0] -lt 125 -or $pixels[1] -lt 5000){throw "Transparent over-app pixels missing"}
   $hit=[JDInteractive]::WindowFromPoint($pt)
   Write-Host "interactive_clickthrough_hwnd_match=$($hit -eq $targetHwnd)"
@@ -143,7 +158,7 @@ try {
  } finally {if(!$p.HasExited){$p.Kill()}}
  ResetClicks
  [void][JDInteractive]::SetForegroundWindow($targetHwnd)
- $p=Start-Process -FilePath $Bin -ArgumentList @("--duration","12","--interval","120","--opaque","--block-clicks") -PassThru
+ $p=Start-Process -FilePath $Bin -ArgumentList @("--duration","12","--interval","120","--opaque","--block-clicks") -NoNewWindow -PassThru
  try {
   $hwnd=WaitOverlay;Start-Sleep -Milliseconds 600
   $hit=[JDInteractive]::WindowFromPoint($pt)
