@@ -11,10 +11,6 @@ pub fn smash_screen_with(config: &OverlayConfig) -> io::Result<()> {
     overlay::run_overlay(config)
 }
 
-//! # just-damn
-//!
-//! Zero dependencies. Text and native UI output.
-
 use std::io;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
