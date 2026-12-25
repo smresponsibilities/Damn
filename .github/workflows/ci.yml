@@ -2,8 +2,7 @@ name: CI and Pages
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -13,46 +12,153 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  rust:
+  check:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt
+          components: rustfmt, clippy
       - name: Check
-        run: cargo check
+        run: cargo check --all-targets
       - name: Format
         run: cargo fmt --all -- --check
-      - name: Run Rust tests with output
-        run: cargo test -- --nocapture
-      - name: Lint
+      - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      - name: Package contents
+        run: cargo package --list
+      - name: Publish dry-run
+        run: cargo publish --dry-run
+
+  install-and-run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tests with output
+        run: cargo test -- --nocapture
+      - name: Install CLI and exercise modes
+        run: |
+          cargo install --path . --force --root "$RUNNER_TEMP/damn-root"
+          BIN="$RUNNER_TEMP/damn-root/bin/just-damn"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then BIN="$BIN.exe"; fi
+          echo "=== CLI Output on $RUNNER_OS ==="
+          "$BIN" --version
+          "$BIN"
+          "$BIN" --loud
+          "$BIN" --long-n
+          "$BIN" --multi --loud
+          "$BIN" --random --count 3
+          test "$("$BIN" --loud)" = "DAMN"
+          if "$BIN" --count 0; then echo "Expected --count 0 to fail" >&2; exit 1; fi
+      - name: Consumer library project
+        run: |
+          cargo new "$RUNNER_TEMP/damn-consumer" --bin
+          cd "$RUNNER_TEMP/damn-consumer"
+          cargo add --path "$GITHUB_WORKSPACE"
+          cat > src/main.rs <<'RS'
+          use just_damn::{damn, loud_damn, damn_long_n, damn_multi_letters, trigger_damn, DamnMode, DamnVariant};
+          fn main() {
+              println!("consumer damn() => {}", damn());
+              println!("consumer loud_damn() => {}", loud_damn());
+              println!("consumer damn!() => {}", just_damn::damn!());
+              println!("consumer long_n() => {}", damn_long_n());
+              println!("consumer multi() => {}", damn_multi_letters());
+              let output = trigger_damn(DamnMode::Text, DamnVariant::Random, true).unwrap();
+              assert!(!output.is_empty());
+          }
+          RS
+          cargo run
+
+  site-devices:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Browser screenshot and interaction checks
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" "$RUNNER_TEMP/screenshots"
+          cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null
+          npm install --no-save playwright >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+          python3 -m http.server 4173 --directory "$GITHUB_WORKSPACE/site" >/dev/null 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          cat > verify.mjs <<'JS'
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch();
+          const sizes = [
+            { name: 'desktop', width: 1440, height: 900 },
+            { name: 'tablet', width: 768, height: 1024 },
+            { name: 'mobile', width: 390, height: 844 }
+          ];
+          for (const d of sizes) {
+            const context = await browser.newContext({
+              viewport: { width: d.width, height: d.height },
+              isMobile: d.name !== 'desktop',
+              hasTouch: d.name !== 'desktop',
+              reducedMotion: 'reduce',
+              permissions: ['clipboard-read', 'clipboard-write']
+            });
+            const page = await context.newPage();
+            const errors = [];
+            page.on('pageerror', e => errors.push(e.message));
+            await page.goto('http://127.0.0.1:4173/', { waitUntil: 'domcontentloaded' });
+            await page.locator('#visual .hit').first().waitFor();
+            await page.locator('#style').click();
+            await page.locator('#style').click();
+            await page.mouse.click(d.width / 2, d.height / 2);
+            const visual = await page.locator('#visual .hit').allTextContents();
+            await page.screenshot({ path: process.env.RUNNER_TEMP + '/screenshots/' + d.name + '-visual.png' });
+            await page.locator('#text-btn').click();
+            await page.locator('#stream .word').first().waitFor();
+            const words = await page.locator('#stream .word').allTextContents();
+            await page.screenshot({ path: process.env.RUNNER_TEMP + '/screenshots/' + d.name + '-text.png' });
+            await page.locator('#sfx').click();
+            if (!(await page.locator('#sfx').innerText()).includes('ON')) throw Error('SFX toggle failed');
+            const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+            console.log('[' + d.name + '] visual=' + visual.slice(-3).join(',') + ' text=' + words.slice(-3).join(',') + ' overflow=' + overflow);
+            if (errors.length || overflow || !visual.length || !words.length) throw Error(JSON.stringify({ errors, overflow }));
+            await context.close();
+          }
+          await browser.close();
+          JS
+          node verify.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: site-device-screenshots
+          path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: warn
 
   deploy-pages:
-    needs: rust
+    needs: [check, install-and-run, site-devices]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Verify site files
-        run: test -f site/index.html
+      - uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v3
         with:
           path: site
-      - name: Deploy to GitHub Pages
+      - name: Deploy Pages
         id: deployment
         uses: actions/deploy-pages@v4
