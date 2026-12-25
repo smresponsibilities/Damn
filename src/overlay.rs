@@ -747,7 +747,7 @@ else:
         if env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
             return Err(io::Error::other("no graphical display found; use --text"));
         }
-        let words: String = (0..config.max_hits.max(32).min(600))
+        let words: String = (0..config.max_hits.clamp(32, 600))
             .map(|_| crate::damn_variant(config.variant, config.loud.unwrap_or(true)))
             .collect::<Vec<_>>()
             .join("\n");
