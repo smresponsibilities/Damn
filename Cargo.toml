@@ -1,0 +1,13 @@
+[package]
+name = "damn"
+version = "0.1.0"
+edition = "2021"
+description = "A blazingly fast, zero-dependency, memory-safe crate that just responds with damn."
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/smresponsibilities/Damn"
+homepage = "https://smresponsibilities.github.io/Damn/"
+keywords = ["damn", "humor", "utility"]
+categories = ["development-tools"]
+
+[dependencies]
