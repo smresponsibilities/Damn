@@ -5,14 +5,14 @@ on:
     branches: [main]
     paths: [".github/workflows/post-release.yml", "README.md"]
   workflow_run:
-    workflows: ["Release to crates.io"]
+    workflows: ["Release Crate and Binaries"]
     types: [completed]
   workflow_dispatch:
     inputs:
       version:
         description: Published crate version to verify
         required: true
-        default: "0.2.0"
+        default: "0.2.1"
 
 permissions:
   contents: write
@@ -29,7 +29,7 @@ jobs:
       run:
         shell: bash
     env:
-      VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '0.2.0' }}
+      VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '0.2.1' }}
     steps:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install actual published CLI (not repository checkout)
@@ -44,7 +44,12 @@ jobs:
           "$BIN" --text --long-n
           "$BIN" --text --multi
           "$BIN" --text --random --count 3
-          # Native popup needs an interactive desktop; skip in headless CI.
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            "$BIN" --duration 0.4 --interval 120
+          else
+            "$BIN" --duration 0
+          fi
+          # The Windows native test requires an interactive desktop; Linux zero duration is headless-safe.
           if "$BIN" --count 0; then echo "Invalid count unexpectedly accepted"; exit 1; fi
       - name: Fresh consumer uses crates.io dependency
         run: |
@@ -75,11 +80,19 @@ jobs:
     steps:
       - name: Verify GitHub release and live Pages
         env:
-          VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '0.2.0' }}
+          VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '0.2.1' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh api "repos/smresponsibilities/Damn/releases/tags/v${VERSION}" --jq '.tag_name' | grep -Fx "v${VERSION}"
+          mkdir -p "$RUNNER_TEMP/release-verification"
+          cd "$RUNNER_TEMP/release-verification"
+          gh release download "v${VERSION}" --repo smresponsibilities/Damn --pattern 'SHA256SUMS.txt' --clobber
+          for ASSET in "just-damn-x86_64-unknown-linux-gnu.tar.gz" "just-damn-x86_64-unknown-linux-musl.tar.gz" "just-damn-x86_64-pc-windows-msvc.zip"; do
+            gh release download "v${VERSION}" --repo smresponsibilities/Damn --pattern "$ASSET" --clobber
+            grep -E "[ *]${ASSET}$" SHA256SUMS.txt | sha256sum -c -
+          done
+          test "$(wc -l < SHA256SUMS.txt)" -eq 3
           gh api repos/smresponsibilities/Damn/pages --jq '.status + " " + .html_url'
           # Pages may return 403 from GitHub-hosted runners; record HTTP status separately.
           SITE_STATUS=$(curl --location --retry 2 --silent --show-error --output /tmp/damn-site.html --write-out "%{http_code}" https://smresponsibilities.github.io/Damn/ || true)
