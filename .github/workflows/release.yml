@@ -200,6 +200,12 @@ jobs:
               if ($fg -lt 500) { throw "Native transparent overlay blank" }
           } finally { if (-not $p.HasExited) { $p.Kill() } }
 
+      - name: Verify live desktop click-through, compositing, blocking, and Escape
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: powershell
+        run: |
+          & .\scripts\verify_windows_interactive.ps1 -Bin "$PWD\unpack\just-damn.exe" -ShotDir "$env:RUNNER_TEMP\prerelease-screenshots" -Prefix "prerelease"
+
       - name: Upload native Windows screenshots
         if: matrix.target == 'x86_64-pc-windows-msvc'
         uses: actions/upload-artifact@v4
