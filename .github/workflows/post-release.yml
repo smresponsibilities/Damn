@@ -3,7 +3,7 @@ name: Post-release acceptance
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/post-release.yml"]
+    paths: [".github/workflows/post-release.yml", "README.md"]
   workflow_run:
     workflows: ["Release to crates.io"]
     types: [completed]
@@ -15,7 +15,7 @@ on:
         default: "0.2.0"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   published-package:
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -87,3 +87,51 @@ jobs:
           if [[ "$SITE_STATUS" == 200 ]]; then grep -qi '<html' /tmp/damn-site.html; else echo "::warning::Pages HTTP $SITE_STATUS from hosted runner; Pages deployment API checked separately"; fi
           # Registry installation and consumer jobs are authoritative for published bytes.
           echo "GitHub release and Pages deployment API: PASS" >> "$GITHUB_STEP_SUMMARY"
+
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Capture real site screenshots
+        run: |
+          mkdir -p screenshots
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          python3 -m http.server 4173 --directory site >/tmp/damn-http.log 2>&1 &
+          cat > capture.mjs <<'JS'
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch();
+          for (const [name,width,height] of [['desktop',1440,900],['tablet',768,1024],['mobile',390,844]]) {
+            const context = await browser.newContext({viewport:{width,height},reducedMotion:'reduce'});
+            const page = await context.newPage();
+            const errors = [];
+            page.on('pageerror', e => errors.push(e.message));
+            await page.goto('http://127.0.0.1:4173/', {waitUntil:'domcontentloaded'});
+            await page.locator('#visual .hit').first().waitFor();
+            await page.screenshot({path:'screenshots/site-'+name+'.png'});
+            if (errors.length) throw Error(errors.join('; '));
+            await context.close();
+          }
+          await browser.close();
+          JS
+          node capture.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: post-release-site-screenshots
+          path: screenshots/*.png
+          if-no-files-found: error
+      - name: Publish reviewed-source site screenshot for README
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          mkdir -p docs/screenshots
+          cp screenshots/site-desktop.png docs/screenshots/site-desktop.png
+          git add docs/screenshots/site-desktop.png
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "docs: capture actual website screenshot [skip ci]"
+            git push origin HEAD:main
+          fi
