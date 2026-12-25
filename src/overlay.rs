@@ -151,7 +151,6 @@ mod imp {
     struct OverlayState {
         hits: Vec<Hit>,
         config: OverlayConfig,
-        started: Instant,
         last_spawn: Instant,
         width: i32,
         height: i32,
@@ -274,7 +273,7 @@ mod imp {
             if ok == 0 { let err = io::Error::last_os_error(); DestroyWindow(hwnd); return Err(err); }
             let started = Instant::now();
             STATE.with(|cell| {
-                let mut state = OverlayState { hits: Vec::new(), config: c.clone(), started, last_spawn: started, width, height, sequence:0 };
+                let mut state = OverlayState { hits: Vec::new(), config: c.clone(), last_spawn: started, width, height, sequence:0 };
                 spawn_hit(&mut state);
                 *cell.borrow_mut() = Some(state);
             });
