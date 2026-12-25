@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing immutable tag to recover (e.g. v0.2.1); blank = verification only'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -15,13 +20,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - name: Verify tag and crate version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
+          git describe --tags --exact-match HEAD | grep -Fx "$TAG"
+          TAG_VERSION="${TAG#v}"
           CARGO_VERSION="$(awk -F'"' '/^version =/{print $2; exit}' Cargo.toml)"
           test "$TAG_VERSION" = "$CARGO_VERSION"
       - name: Quality gates
@@ -46,6 +56,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -239,13 +251,15 @@ jobs:
           path: dist-artifacts/SHA256SUMS.txt
   publish:
     needs: prerelease-verify
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     environment: crates-io
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v4
         with:
@@ -279,8 +293,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist-artifacts/*.tar.gz dist-artifacts/*.zip dist-artifacts/SHA256SUMS.txt --clobber
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-artifacts/*.tar.gz dist-artifacts/*.zip dist-artifacts/SHA256SUMS.txt --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist-artifacts/*.tar.gz dist-artifacts/*.zip dist-artifacts/SHA256SUMS.txt --title "$GITHUB_REF_NAME" --generate-notes
+            gh release create "$TAG" dist-artifacts/*.tar.gz dist-artifacts/*.zip dist-artifacts/SHA256SUMS.txt --title "$TAG" --generate-notes
           fi
