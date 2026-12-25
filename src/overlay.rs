@@ -82,7 +82,7 @@ mod imp {
             let mut msg:Msg=std::mem::zeroed();
             while start.elapsed()<c.duration {
                 while PeekMessageW(&mut msg,0,0,0,1)!=0 {TranslateMessage(&msg);DispatchMessageW(&msg);}
-                if c.esc_to_exit && (GetAsyncKeyState(27) as u16 & 0x8001)!=0 {break;}
+                if c.esc_to_exit && GetAsyncKeyState(27)<0 {break;}
                 std::thread::sleep(Duration::from_millis(33));
             }
             DestroyWindow(hwnd);
@@ -105,8 +105,9 @@ try:
  import gi
  gi.require_version("Gtk","3.0")
  from gi.repository import Gtk,GLib
+ gi.require_foreign("cairo")
  import cairo
-except Exception as e:
+except (ImportError,ValueError) as e:
  sys.stderr.write("GTK3 unavailable: %s; install python3-gi and gir1.2-gtk-3.0\n"%e)
  sys.exit(1)
 w=Gtk.Window()
@@ -116,6 +117,7 @@ w.set_app_paintable(True)
 w.set_default_size(w.get_screen().get_width(),w.get_screen().get_height())
 w.move(0,0)
 if os.environ.get("JD_CLICK")=="1":
+ w.set_type_hint(__import__("gi").repository.Gdk.WindowTypeHint.NOTIFICATION)
  w.set_accept_focus(False)
  w.set_focus_on_map(False)
 def shape(*args):
@@ -173,9 +175,9 @@ function run(argv) {
  var app=$.NSApplication.sharedApplication;
  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
  var wins=[];
- var screens=$.NSScreen.screens;
- for(var i=0;i<screens.count;i++){
-  var frame=screens.objectAtIndex(i).frame;
+ var screens=ObjC.unwrap($.NSScreen.screens)||[];
+ for(var i=0;i<screens.length;i++){
+  var frame=screens[i].frame;
   var w=$.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(frame,$.NSWindowStyleMaskBorderless,$.NSBackingStoreBuffered,false);
   w.setLevel($.NSScreenSaverWindowLevel);
   w.setOpaque(false);
@@ -186,6 +188,7 @@ function run(argv) {
   wins.push(w);
  }
  var start=Date.now(),duration=Number(argv[0]);
+ if(!Number.isFinite(duration)||duration<=0)return;
  while(Date.now()-start<duration){
   if($.CGEventSourceKeyState($.kCGEventSourceStateCombinedSessionState,53))break;
   $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.033));
