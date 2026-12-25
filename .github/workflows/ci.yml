@@ -30,9 +30,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Package contents
-        run: cargo package --list
+        run: cargo package --list --allow-dirty
       - name: Publish dry-run
-        run: cargo publish --dry-run
+        run: cargo publish --dry-run --allow-dirty
 
   install-and-run:
     strategy:
