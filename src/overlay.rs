@@ -41,6 +41,7 @@ pub fn run_overlay(config: &OverlayConfig) -> io::Result<()> {
 #[cfg(target_os = "windows")]
 mod imp {
     use super::*;
+    use std::cell::RefCell;
     use std::ptr::null;
     use std::time::Instant;
     #[link(name = "user32")]
@@ -63,6 +64,20 @@ mod imp {
         fn RegisterClassW(class: *const WndClass) -> u16;
         fn DefWindowProcW(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
         fn DestroyWindow(hwnd: isize) -> i32;
+        fn PostQuitMessage(code: i32);
+        fn InvalidateRect(hwnd: isize, rect: *const Rect, erase: i32) -> i32;
+        fn UpdateWindow(hwnd: isize) -> i32;
+        fn SetWindowPos(
+            hwnd: isize,
+            after: isize,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            flags: u32,
+        ) -> i32;
+        fn BeginPaint(hwnd: isize, ps: *mut PaintStruct) -> isize;
+        fn EndPaint(hwnd: isize, ps: *const PaintStruct) -> i32;
         fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
         fn SetLayeredWindowAttributes(hwnd: isize, key: u32, alpha: u8, flags: u32) -> i32;
         fn GetAsyncKeyState(key: i32) -> i16;
@@ -70,11 +85,76 @@ mod imp {
         fn TranslateMessage(msg: *const Msg) -> i32;
         fn DispatchMessageW(msg: *const Msg) -> isize;
     }
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateSolidBrush(color: u32) -> isize;
+        fn CreateCompatibleDC(hdc: isize) -> isize;
+        fn DeleteDC(hdc: isize) -> i32;
+        fn CreateCompatibleBitmap(hdc: isize, width: i32, height: i32) -> isize;
+        fn BitBlt(
+            dest: isize,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            src: isize,
+            sx: i32,
+            sy: i32,
+            rop: u32,
+        ) -> i32;
+        fn DeleteObject(object: isize) -> i32;
+        fn CreatePen(style: i32, width: i32, color: u32) -> isize;
+        fn Ellipse(dc: isize, left: i32, top: i32, right: i32, bottom: i32) -> i32;
+        fn GetStockObject(index: i32) -> isize;
+        fn SetTextColor(dc: isize, color: u32) -> u32;
+        fn SetBkMode(dc: isize, mode: i32) -> i32;
+        fn CreateFontW(
+            height: i32,
+            width: i32,
+            escapement: i32,
+            orientation: i32,
+            weight: i32,
+            italic: u32,
+            underline: u32,
+            strike: u32,
+            charset: u32,
+            output: u32,
+            clip: u32,
+            quality: u32,
+            pitch: u32,
+            face: *const u16,
+        ) -> isize;
+        fn SelectObject(dc: isize, object: isize) -> isize;
+        fn TextOutW(dc: isize, x: i32, y: i32, text: *const u16, len: i32) -> i32;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn FillRect(dc: isize, rect: *const Rect, brush: isize) -> i32;
+    }
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct PaintStruct {
+        hdc: isize,
+        erase: i32,
+        rect: Rect,
+        restore: i32,
+        update: i32,
+        reserved: [u8; 32],
+    }
     #[link(name = "kernel32")]
     extern "system" {
         fn GetModuleHandleW(name: *const u16) -> isize;
     }
     #[repr(C)]
+    #[allow(dead_code)]
     struct WndClass {
         style: u32,
         proc: unsafe extern "system" fn(isize, u32, usize, isize) -> isize,
@@ -88,6 +168,7 @@ mod imp {
         name: *const u16,
     }
     #[repr(C)]
+    #[allow(dead_code)]
     struct Msg {
         hwnd: isize,
         message: u32,
@@ -97,14 +178,226 @@ mod imp {
         x: i32,
         y: i32,
     }
-    static ESC_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    unsafe extern "system" fn proc(hwnd: isize, msg: u32, w: usize, l: isize) -> isize {
-        if msg == 0x0100 && w == 27 {
-            ESC_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
-            DestroyWindow(hwnd);
-            return 0;
+    const COLOR_KEY: u32 = 0x00030102;
+    const INK: u32 = 0x00ecf2f4;
+    const RED: u32 = 0x00172eff;
+    const ACID: u32 = 0x003dffe5;
+    struct Hit {
+        word: Vec<u16>,
+        x: i32,
+        y: i32,
+        size: i32,
+        rotation: i32,
+        color: u32,
+        stamp: bool,
+        born: Instant,
+    }
+    struct OverlayState {
+        hits: Vec<Hit>,
+        config: OverlayConfig,
+        last_spawn: Instant,
+        width: i32,
+        height: i32,
+        sequence: usize,
+    }
+    thread_local! {
+        static STATE: RefCell<Option<OverlayState>> = const { RefCell::new(None) };
+    }
+    fn spawn_hit(state: &mut OverlayState) {
+        let n = state.sequence;
+        let span = state
+            .config
+            .max_font_size
+            .max(state.config.min_font_size)
+            .max(12)
+            - state
+                .config
+                .min_font_size
+                .min(state.config.max_font_size)
+                .max(12);
+        let min = state
+            .config
+            .min_font_size
+            .min(state.config.max_font_size)
+            .max(12);
+        let size = (min + ((n as u32).wrapping_mul(37) % (span + 1))) as i32;
+        let word = crate::damn_variant(state.config.variant, state.config.loud.unwrap_or(true));
+        let color = match n % 5 {
+            0 => RED,
+            1 => INK,
+            2 => ACID,
+            3 => INK,
+            _ => RED,
+        };
+        let x = 24
+            + ((n as i32).wrapping_mul(239).wrapping_add(71))
+                .rem_euclid((state.width - 180).max(1));
+        let y = 24
+            + ((n as i32).wrapping_mul(151).wrapping_add(49))
+                .rem_euclid((state.height - 150).max(1));
+        state.hits.push(Hit {
+            word: word.encode_utf16().collect(),
+            x,
+            y,
+            size,
+            rotation: ((n as i32 * 17) % 35 - 17) * 10,
+            color,
+            stamp: n % 7 == 2,
+            born: Instant::now(),
+        });
+        let max_hits = state.config.max_hits.max(1);
+        if state.hits.len() > max_hits {
+            state.hits.drain(..state.hits.len() - max_hits);
         }
-        DefWindowProcW(hwnd, msg, w, l)
+        state.sequence += 1;
+        state.last_spawn = Instant::now();
+    }
+    unsafe fn paint_overlay(hwnd: isize) {
+        let mut ps: PaintStruct = std::mem::zeroed();
+        let dc = BeginPaint(hwnd, &mut ps);
+        if dc == 0 {
+            return;
+        }
+        STATE.with(|cell| {
+            let borrowed = cell.borrow();
+            if let Some(state) = borrowed.as_ref() {
+                let mem = CreateCompatibleDC(dc);
+                if mem != 0 {
+                    let bitmap = CreateCompatibleBitmap(dc, state.width, state.height);
+                    if bitmap != 0 {
+                        let old_bitmap = SelectObject(mem, bitmap);
+                        if old_bitmap != 0 {
+                            let bg = CreateSolidBrush(if state.config.opaque {
+                                0x000b0909
+                            } else {
+                                COLOR_KEY
+                            });
+                            if bg != 0 {
+                                FillRect(
+                                    mem,
+                                    &Rect {
+                                        left: 0,
+                                        top: 0,
+                                        right: state.width,
+                                        bottom: state.height,
+                                    },
+                                    bg,
+                                );
+                                DeleteObject(bg);
+                            }
+                            SetBkMode(mem, 1);
+                            let face = wide("Impact");
+                            for hit in &state.hits {
+                                let font = CreateFontW(
+                                    -hit.size,
+                                    0,
+                                    hit.rotation,
+                                    hit.rotation,
+                                    900,
+                                    0,
+                                    0,
+                                    0,
+                                    1,
+                                    0,
+                                    0,
+                                    if state.config.opaque { 4 } else { 3 },
+                                    0,
+                                    face.as_ptr(),
+                                );
+                                if font == 0 {
+                                    continue;
+                                }
+                                let old_font = SelectObject(mem, font);
+                                if old_font != 0 {
+                                    if hit.stamp {
+                                        let stamp = CreateSolidBrush(ACID);
+                                        if stamp != 0 {
+                                            FillRect(
+                                                mem,
+                                                &Rect {
+                                                    left: hit.x - 6,
+                                                    top: hit.y - 6,
+                                                    right: hit.x + hit.size * 3,
+                                                    bottom: hit.y + hit.size + 6,
+                                                },
+                                                stamp,
+                                            );
+                                            DeleteObject(stamp);
+                                        }
+                                        SetTextColor(mem, 0x000b0909);
+                                    } else {
+                                        SetTextColor(mem, hit.color);
+                                    }
+                                    TextOutW(
+                                        mem,
+                                        hit.x,
+                                        hit.y,
+                                        hit.word.as_ptr(),
+                                        hit.word.len() as i32,
+                                    );
+                                    SelectObject(mem, old_font);
+                                }
+                                DeleteObject(font);
+                                let elapsed = hit.born.elapsed().as_millis() as i32;
+                                if elapsed < 320 {
+                                    let radius = 12 + elapsed * 2 / 3;
+                                    let pen = CreatePen(0, 3, hit.color);
+                                    if pen != 0 {
+                                        let old_pen = SelectObject(mem, pen);
+                                        let hollow = GetStockObject(5);
+                                        let old_brush = if hollow != 0 {
+                                            SelectObject(mem, hollow)
+                                        } else {
+                                            0
+                                        };
+                                        Ellipse(
+                                            mem,
+                                            hit.x - radius,
+                                            hit.y - radius,
+                                            hit.x + radius,
+                                            hit.y + radius,
+                                        );
+                                        if old_brush != 0 {
+                                            SelectObject(mem, old_brush);
+                                        }
+                                        if old_pen != 0 {
+                                            SelectObject(mem, old_pen);
+                                        }
+                                        DeleteObject(pen);
+                                    }
+                                }
+                            }
+                            BitBlt(dc, 0, 0, state.width, state.height, mem, 0, 0, 0x00cc0020);
+                            SelectObject(mem, old_bitmap);
+                        }
+                        DeleteObject(bitmap);
+                    }
+                    DeleteDC(mem);
+                }
+            }
+        });
+        EndPaint(hwnd, &ps);
+    }
+    unsafe extern "system" fn proc(hwnd: isize, msg: u32, w: usize, l: isize) -> isize {
+        match msg {
+            0x000f => {
+                paint_overlay(hwnd);
+                0
+            }
+            0x0010 => {
+                DestroyWindow(hwnd);
+                0
+            }
+            0x0002 => {
+                PostQuitMessage(0);
+                0
+            }
+            0x0100 if w == 27 => {
+                DestroyWindow(hwnd);
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, w, l),
+        }
     }
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -133,15 +426,17 @@ mod imp {
             if c.click_through {
                 ex |= 0x00000020 | 0x08000000;
             }
+            let width = GetSystemMetrics(0).max(1);
+            let height = GetSystemMetrics(1).max(1);
             let hwnd = CreateWindowExW(
                 ex,
                 name.as_ptr(),
                 title.as_ptr(),
-                0x80000000u32,
+                0x80000000,
                 0,
                 0,
-                GetSystemMetrics(0),
-                GetSystemMetrics(1),
+                width,
+                height,
                 0,
                 0,
                 instance,
@@ -150,33 +445,75 @@ mod imp {
             if hwnd == 0 {
                 return Err(io::Error::last_os_error());
             }
-            if c.opaque {
-                SetLayeredWindowAttributes(hwnd, 0, 255, 2);
+            let ok = if c.opaque {
+                SetLayeredWindowAttributes(hwnd, 0, 255, 2)
             } else {
-                SetLayeredWindowAttributes(hwnd, 0x010101, 0, 1);
+                SetLayeredWindowAttributes(hwnd, COLOR_KEY, 0, 1)
+            };
+            if ok == 0 {
+                let err = io::Error::last_os_error();
+                DestroyWindow(hwnd);
+                return Err(err);
             }
-            if c.esc_to_exit {
-                GetAsyncKeyState(27);
-            }
+            let started = Instant::now();
+            STATE.with(|cell| {
+                let mut state = OverlayState {
+                    hits: Vec::new(),
+                    config: c.clone(),
+                    last_spawn: started,
+                    width,
+                    height,
+                    sequence: 0,
+                };
+                spawn_hit(&mut state);
+                *cell.borrow_mut() = Some(state);
+            });
+            SetWindowPos(
+                hwnd,
+                -1,
+                0,
+                0,
+                width,
+                height,
+                0x0040 | if c.click_through { 0x0010 } else { 0 },
+            );
             ShowWindow(hwnd, if c.click_through { 4 } else { 5 });
-            ESC_REQUESTED.store(false, std::sync::atomic::Ordering::Relaxed);
-            let start = Instant::now();
+            InvalidateRect(hwnd, null(), 0);
+            UpdateWindow(hwnd);
             let mut msg: Msg = std::mem::zeroed();
-            while start.elapsed() < c.duration
-                && !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed)
-            {
+            while started.elapsed() < c.duration {
                 while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
+                    if msg.message == 0x0012 {
+                        STATE.with(|cell| *cell.borrow_mut() = None);
+                        return Ok(());
+                    }
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
                 if c.esc_to_exit && GetAsyncKeyState(27) < 0 {
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(33));
+                let changed = STATE.with(|cell| {
+                    let mut borrowed = cell.borrow_mut();
+                    if let Some(state) = borrowed.as_mut() {
+                        if state.last_spawn.elapsed() >= c.interval.max(Duration::from_millis(20)) {
+                            spawn_hit(state);
+                            return true;
+                        }
+                        return state
+                            .hits
+                            .iter()
+                            .any(|h| h.born.elapsed() < Duration::from_millis(320));
+                    }
+                    false
+                });
+                if changed {
+                    InvalidateRect(hwnd, null(), 0);
+                }
+                std::thread::sleep(Duration::from_millis(20));
             }
-            if !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) {
-                DestroyWindow(hwnd);
-            }
+            DestroyWindow(hwnd);
+            STATE.with(|cell| *cell.borrow_mut() = None);
         }
         Ok(())
     }
@@ -192,7 +529,7 @@ mod imp {
 import ctypes, math, os, random, signal, sys, time
 words = [line.strip() for line in sys.stdin if line.strip()] or ["DAMN"]
 duration_ms = int(os.environ.get("JD_DURATION_MS", "10000"))
-interval_ms = max(30, int(os.environ.get("JD_INTERVAL_MS", "300")))
+interval_ms = max(20, int(os.environ.get("JD_INTERVAL_MS", "300")))
 min_size = max(12, int(os.environ.get("JD_MIN_SIZE", "32")))
 max_size = max(min_size, int(os.environ.get("JD_MAX_SIZE", "170")))
 max_hits = max(1, int(os.environ.get("JD_MAX_HITS", "48")))
@@ -410,17 +747,38 @@ else:
         if env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
             return Err(io::Error::other("no graphical display found; use --text"));
         }
-        let words: String = (0..config.max_hits.max(1))
+        let words: String = (0..config.max_hits.clamp(32, 600))
             .map(|_| crate::damn_variant(config.variant, config.loud.unwrap_or(true)))
             .collect::<Vec<_>>()
             .join("\n");
         let mut child = Command::new("python3")
             .args(["-c", LINUX_OVERLAY_PY])
             .env("JD_DURATION_MS", config.duration.as_millis().to_string())
-            .env("JD_INTERVAL_MS", config.interval.as_millis().to_string())
-            .env("JD_MIN_SIZE", config.min_font_size.to_string())
-            .env("JD_MAX_SIZE", config.max_font_size.to_string())
-            .env("JD_MAX_HITS", config.max_hits.to_string())
+            .env(
+                "JD_INTERVAL_MS",
+                config
+                    .interval
+                    .max(Duration::from_millis(20))
+                    .as_millis()
+                    .to_string(),
+            )
+            .env(
+                "JD_MIN_SIZE",
+                config
+                    .min_font_size
+                    .min(config.max_font_size)
+                    .max(12)
+                    .to_string(),
+            )
+            .env(
+                "JD_MAX_SIZE",
+                config
+                    .min_font_size
+                    .max(config.max_font_size)
+                    .max(12)
+                    .to_string(),
+            )
+            .env("JD_MAX_HITS", config.max_hits.max(1).to_string())
             .env("JD_OPAQUE", if config.opaque { "1" } else { "0" })
             .env(
                 "JD_CLICK_THROUGH",
@@ -444,50 +802,14 @@ else:
 }
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::*;
-    use std::process::Command;
-    pub fn run(c: &OverlayConfig) -> io::Result<()> {
-        let script = r#"ObjC.import("AppKit");
-function run(argv) {
- var app=$.NSApplication.sharedApplication;
- app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
- var wins=[];
- var screens=ObjC.unwrap($.NSScreen.screens)||[];
- for(var i=0;i<screens.length;i++){
-  var frame=screens[i].frame;
-  var w=$.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(frame,$.NSWindowStyleMaskBorderless,$.NSBackingStoreBuffered,false);
-  w.setLevel($.NSScreenSaverWindowLevel);
-  w.setOpaque(false);
-  w.setBackgroundColor($.NSColor.clearColor);
-  w.setIgnoresMouseEvents(argv[1]==="1");
-  w.setCollectionBehavior($.NSWindowCollectionBehaviorCanJoinAllSpaces|$.NSWindowCollectionBehaviorFullScreenAuxiliary);
-  w.orderFrontRegardless();
-  wins.push(w);
- }
- var start=Date.now(),duration=Number(argv[0]);
- if(!Number.isFinite(duration)||duration<=0)return;
- while(Date.now()-start<duration){
-  if($.CGEventSourceKeyState($.kCGEventSourceStateCombinedSessionState,53))break;
-  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.033));
- }
- for(var j=0;j<wins.length;j++)wins[j].orderOut(null);
-}"#;
-        let status = Command::new("osascript")
-            .args([
-                "-l",
-                "JavaScript",
-                "-e",
-                script,
-                "--",
-                &c.duration.as_millis().to_string(),
-                if c.click_through { "1" } else { "0" },
-            ])
-            .status()?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!("osascript exited with {status}")))
-        }
+    use super::OverlayConfig;
+    use std::io;
+
+    pub fn run(_: &OverlayConfig) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "full-screen overlay is not yet verified on macOS; use --text or --popup",
+        ))
     }
 }
 #[cfg(not(any(unix, target_os = "windows")))]

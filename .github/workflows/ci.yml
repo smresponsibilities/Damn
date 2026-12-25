@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -20,32 +20,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.head_ref || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - name: Check
         run: cargo check --all-targets
-      - name: Apply rustfmt to dedicated feature branch
-        if: github.event_name == 'pull_request' && github.head_ref == 'feat/native-storm-v0.2.0'
-        run: |
-          cargo fmt --all
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add src
-            git commit -m "style: apply cargo fmt to v0.2.0 Rust sources"
-            git push origin HEAD:feat/native-storm-v0.2.0
-          fi
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Package contents
-        run: cargo package --list --allow-dirty
+        run: cargo package --list
       - name: Publish dry-run
-        run: cargo publish --dry-run --allow-dirty
+        run: cargo publish --dry-run
 
   install-and-run:
     strategy:
@@ -59,6 +46,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Windows and Linux Clippy strict gate
+        run: cargo clippy --all-targets -- -D warnings
       - name: Tests with output
         run: cargo test -- --nocapture
       - name: Install CLI and exercise modes
@@ -75,6 +64,8 @@ jobs:
           "$BIN" --text --random --count 3
           test "$("$BIN" --text --loud)" = "DAMN"
           "$BIN" --duration 0
+          if "$BIN" --duration 1e300 >/dev/null 2>&1; then echo "Oversized duration unexpectedly accepted" >&2; exit 1; fi
+          if "$BIN" --min-size 200 --max-size 50 --text >/dev/null 2>&1; then echo "Inverted font bounds unexpectedly accepted" >&2; exit 1; fi
           if "$BIN" --count 0; then echo "Expected --count 0 to fail" >&2; exit 1; fi
       - name: Linux headless overlay fails cleanly
         if: runner.os == 'Linux'
@@ -195,6 +186,186 @@ jobs:
           } finally {
               if (-not $p2.HasExited) { $p2.Kill() }
           }
+      - name: Windows native overlay must paint non-background pixels
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP "damn-root\bin\just-damn.exe"
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class PixelProbe {
+              [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
+              [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
+              [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+              [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr dc, int x, int y);
+          }
+          "@
+          $p = Start-Process -FilePath $bin -ArgumentList "--duration","4","--opaque","--multi","--loud","--interval","120","--min-size","100","--max-size","100" -PassThru
+          try {
+              Start-Sleep -Milliseconds 1100
+              if ($p.HasExited) { throw "Overlay exited before screenshot probe" }
+              $h = [PixelProbe]::FindWindowW("JustDamnOverlayWindow", "just-damn")
+              if ($h -eq [IntPtr]::Zero) { throw "Overlay window missing" }
+              $dc = [PixelProbe]::GetDC($h)
+              if ($dc -eq [IntPtr]::Zero) { throw "GetDC failed" }
+              $colors = [System.Collections.Generic.HashSet[uint32]]::new()
+              try {
+                  for ($y=0; $y -lt 900; $y+=5) {
+                      for ($x=0; $x -lt 1440; $x+=5) {
+                          [void]$colors.Add([PixelProbe]::GetPixel($dc,$x,$y))
+                      }
+                  }
+              } finally { [void][PixelProbe]::ReleaseDC($h,$dc) }
+              if ($colors.Count -lt 2) { throw "Blank overlay: only $($colors.Count) pixel color(s)" }
+              Write-Host "Native GDI overlay nonblank: $($colors.Count) distinct sampled colors"
+          } finally {
+              if (-not $p.HasExited) { $p.Kill() }
+          }
+
+      - name: Linux GTK3 Cairo live pixel and animation proof
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb python3-gi python3-gi-cairo gir1.2-gtk-3.0 imagemagick python3-pil openbox xdotool x11-utils xcompmgr
+          mkdir -p "$RUNNER_TEMP/native-linux"
+          Xvfb :99 -screen 0 1280x720x24 >/dev/null 2>&1 &
+          XVFB_PID=$!
+          trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
+          sleep 2
+          DISPLAY=:99 openbox >/tmp/just-damn-openbox.log 2>&1 &
+          DISPLAY=:99 xcompmgr -c >/tmp/just-damn-compositor.log 2>&1 &
+          sleep 2
+          BIN="$RUNNER_TEMP/damn-root/bin/just-damn"
+          DISPLAY=:99 "$BIN" --duration 15 --opaque --interval 800 --max-hits 16 &
+          APP_PID=$!
+          sleep 6
+          DISPLAY=:99 xwininfo -root -tree
+          DISPLAY=:99 import -window root "$RUNNER_TEMP/native-linux/native-overlay-linux-early.png"
+          sleep 3.5
+          DISPLAY=:99 import -window root "$RUNNER_TEMP/native-linux/native-overlay-linux-late.png"
+          wait "$APP_PID"
+          python3 - "$RUNNER_TEMP/native-linux/native-overlay-linux-early.png" "$RUNNER_TEMP/native-linux/native-overlay-linux-late.png" <<'PY'
+          from PIL import Image
+          import sys
+          def measure(path):
+              fg = bg = 0
+              for r, g, b in Image.open(path).convert("RGB").getdata():
+                  if abs(r-9) <= 8 and abs(g-9) <= 8 and abs(b-11) <= 8:
+                      bg += 1
+                  elif (r >= 210 and g >= 210 and b >= 200) or (r >= 215 and g <= 90 and b <= 70) or (r >= 195 and g >= 220 and b <= 95):
+                      fg += 1
+              return fg, bg
+          early, _ = measure(sys.argv[1])
+          late, bg = measure(sys.argv[2])
+          print(f"native Linux pixels: early_fg={early}, late_fg={late}, bg={bg}")
+          if bg < 10000 or late < 500 or late <= early:
+              raise SystemExit("native Linux overlay blank, missing dark background, or not growing")
+          PY
+          DISPLAY=:99 "$BIN" --duration 0.6 --interval 120 --max-hits 6
+
+      - name: Upload native Linux screenshots
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-overlay-linux
+          path: ${{ runner.temp }}/native-linux/*.png
+          if-no-files-found: error
+
+      - name: Windows composited native screenshot pixel and animation proof
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing.Common
+          $drawingRefs = @([System.Drawing.Bitmap].Assembly.Location, [System.Drawing.Color].Assembly.Location)
+          $drawingRefs += [System.Drawing.Bitmap].GetInterfaces() | ForEach-Object { $_.Assembly.Location }
+          Add-Type -ReferencedAssemblies ($drawingRefs | Sort-Object -Unique) @"
+          using System;
+          using System.Drawing;
+          using System.Drawing.Imaging;
+          using System.Runtime.InteropServices;
+          public static class NativeShot {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct RECT { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+              public static extern IntPtr FindWindowW(string cls, string title);
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+              [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+              [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+              [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+              [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr dest, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint op);
+              public static int Capture(IntPtr hwnd, string path, bool direct) {
+                  RECT r;
+                  if (!GetWindowRect(hwnd, out r)) throw new Exception("GetWindowRect failed");
+                  int w = r.Right-r.Left, h = r.Bottom-r.Top;
+                  using (var bmp = new Bitmap(w,h,PixelFormat.Format32bppArgb)) {
+                      using (var g = Graphics.FromImage(bmp)) {
+                          var dst = g.GetHdc();
+                          try {
+                              if (direct) {
+                                  if (!PrintWindow(hwnd,dst,2u) && !PrintWindow(hwnd,dst,0u)) throw new Exception("PrintWindow failed");
+                              } else {
+                                  var src = GetDC(IntPtr.Zero);
+                                  try { if (!BitBlt(dst,0,0,w,h,src,r.Left,r.Top,0x40CC0020u)) throw new Exception("BitBlt failed"); }
+                                  finally { ReleaseDC(IntPtr.Zero,src); }
+                              }
+                          } finally { g.ReleaseHdc(dst); }
+                      }
+                      bmp.Save(path,ImageFormat.Png);
+                      int count=0;
+                      for (int y=0;y<h;y++) for (int x=0;x<w;x++) {
+                          var p=bmp.GetPixel(x,y);
+                          if ((p.R>=210 && p.G>=210 && p.B>=200) || (p.R>=215 && p.G<=90 && p.B<=70) || (p.R>=195 && p.G>=220 && p.B<=95)) count++;
+                      }
+                      return count;
+                  }
+              }
+          }
+          "@
+          $dir = Join-Path $env:RUNNER_TEMP "native-windows"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $bin = Join-Path $env:RUNNER_TEMP "damn-root/bin/just-damn.exe"
+          function Wait-Hwnd {
+              for ($i=0; $i -lt 40; $i++) {
+                  $h=[NativeShot]::FindWindowW("JustDamnOverlayWindow","just-damn")
+                  if ($h -ne [IntPtr]::Zero) { return $h }
+                  Start-Sleep -Milliseconds 100
+              }
+              throw "native overlay HWND missing"
+          }
+          $p=Start-Process $bin -ArgumentList "--duration","12","--opaque","--block-clicks","--interval","120" -PassThru
+          try {
+              $h=Wait-Hwnd
+              Start-Sleep -Milliseconds 250
+              $early=[NativeShot]::Capture($h,(Join-Path $dir "native-overlay-windows-opaque-early.png"),$false)
+              Start-Sleep -Milliseconds 1800
+              $late=[NativeShot]::Capture($h,(Join-Path $dir "native-overlay-windows-opaque-late.png"),$false)
+              Write-Host "Windows native opaque early_fg=$early late_fg=$late"
+              if ($late -lt 500 -or $late -le $early) { throw "Native opaque overlay blank or animation not growing" }
+          } finally { if (-not $p.HasExited) { $p.Kill() } }
+          $p=Start-Process $bin -ArgumentList "--duration","12","--interval","120" -PassThru
+          try {
+              $h=Wait-Hwnd
+              Start-Sleep -Milliseconds 1200
+              $fg=[NativeShot]::Capture($h,(Join-Path $dir "native-overlay-windows-transparent.png"),$true)
+              Write-Host "Windows native transparent fg_pixels=$fg"
+              if ($fg -lt 500) { throw "Native transparent overlay blank" }
+          } finally { if (-not $p.HasExited) { $p.Kill() } }
+
+      - name: Verify live desktop click-through, compositing, blocking, and Escape
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          & .\scripts\verify_windows_interactive.ps1 -Bin "$env:RUNNER_TEMP\damn-root\bin\just-damn.exe" -ShotDir "$env:RUNNER_TEMP\native-windows" -Prefix "native-overlay"
+
+      - name: Upload native Windows screenshots
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-overlay-windows
+          path: ${{ runner.temp }}/native-windows/*.png
+          if-no-files-found: error
+
       - name: Consumer library project
         run: |
           cargo new "$RUNNER_TEMP/damn-consumer" --bin
@@ -223,7 +394,7 @@ jobs:
           node-version: "22"
       - name: Browser screenshot and interaction checks
         run: |
-          mkdir -p "$RUNNER_TEMP/pw" "$RUNNER_TEMP/screenshots"
+          mkdir -p "$RUNNER_TEMP/pw" "$RUNNER_TEMP/screenshots" "$RUNNER_TEMP/og-preview"
           cd "$RUNNER_TEMP/pw"
           npm init -y >/dev/null
           npm install --no-save playwright >/dev/null
@@ -268,6 +439,27 @@ jobs:
             if (errors.length || overflow || !visual.length || !words.length) throw Error(JSON.stringify({ errors, overflow }));
             await context.close();
           }
+          const ogContext = await browser.newContext({ viewport: { width: 1200, height: 630 }, reducedMotion: 'reduce' });
+          const ogPage = await ogContext.newPage();
+          await ogPage.goto('http://127.0.0.1:4173/', { waitUntil: 'domcontentloaded' });
+          await ogPage.locator('#visual .hit').first().waitFor();
+          const meta = await ogPage.evaluate(() => ({
+            title: document.querySelector('meta[property="og:title"]')?.content,
+            description: document.querySelector('meta[property="og:description"]')?.content,
+            image: document.querySelector('meta[property="og:image"]')?.content,
+            card: document.querySelector('meta[name="twitter:card"]')?.content,
+          }));
+          if (!meta.title || !meta.description || meta.card !== 'summary_large_image' ||
+              meta.image !== 'https://smresponsibilities.github.io/Damn/og-preview.png') {
+            throw Error('Invalid social metadata: ' + JSON.stringify(meta));
+          }
+          for (const [x, y] of [[300,220],[900,200],[600,320],[360,430],[840,420],[610,260]]) {
+            await ogPage.mouse.click(x, y);
+            await ogPage.waitForTimeout(90);
+          }
+          await ogPage.waitForTimeout(350);
+          await ogPage.screenshot({ path: process.env.RUNNER_TEMP + '/og-preview/og-preview.png' });
+          await ogContext.close();
           await browser.close();
           JS
           node verify.mjs
@@ -278,6 +470,24 @@ jobs:
           path: ${{ runner.temp }}/screenshots/*.png
           if-no-files-found: warn
 
+      - name: Verify OG preview dimensions and file size
+        run: |
+          python3 - <<'PY'
+          import os, struct
+          p = os.environ["RUNNER_TEMP"] + "/og-preview/og-preview.png"
+          data = open(p, "rb").read(24)
+          assert data[:8] == bytes([137,80,78,71,13,10,26,10]), "not a PNG"
+          assert struct.unpack(">II", data[16:24]) == (1200, 630), "incorrect PNG dimensions"
+          assert os.path.getsize(p) > 5000, "preview is too small"
+          print("OG preview bytes:", os.path.getsize(p))
+          PY
+      - name: Upload social preview image
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-og-preview
+          path: ${{ runner.temp }}/og-preview/og-preview.png
+          if-no-files-found: error
+
   deploy-pages:
     needs: [check, install-and-run, site-devices]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
@@ -287,6 +497,15 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Download generated social preview
+        uses: actions/download-artifact@v4
+        with:
+          name: site-og-preview
+          path: site
+      - name: Verify deployable social preview
+        run: |
+          test -f site/index.html
+          test -s site/og-preview.png
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

@@ -45,9 +45,11 @@ fn main() -> ExitCode {
             "--duration" | "-d" => {
                 let value = args.next().and_then(|v| v.parse::<f64>().ok());
                 match value {
-                    Some(v) if v.is_finite() && (0.0..=86400.0).contains(&v) => {
-                        config.duration = Duration::from_secs_f64(v)
-                    }
+                    Some(v) if (0.0..=86400.0).contains(&v) => match Duration::try_from_secs_f64(v)
+                    {
+                        Ok(duration) => config.duration = duration,
+                        Err(_) => return error("invalid --duration"),
+                    },
                     _ => return error("invalid --duration"),
                 }
             }
@@ -73,6 +75,9 @@ fn main() -> ExitCode {
             },
             _ => return error(&format!("unknown option: {arg}")),
         }
+    }
+    if config.min_font_size > config.max_font_size {
+        return error("--min-size cannot exceed --max-size");
     }
     let result = if mode == "screen" {
         smash_screen_with(&config)
