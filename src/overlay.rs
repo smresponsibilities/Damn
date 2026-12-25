@@ -63,6 +63,11 @@ mod imp {
         fn RegisterClassW(class: *const WndClass) -> u16;
         fn DefWindowProcW(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
         fn DestroyWindow(hwnd: isize) -> i32;
+        fn InvalidateRect(hwnd: isize, rect: *const Rect, erase: i32) -> i32;
+        fn UpdateWindow(hwnd: isize) -> i32;
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
+        fn BeginPaint(hwnd: isize, ps: *mut PaintStruct) -> isize;
+        fn EndPaint(hwnd: isize, ps: *const PaintStruct) -> i32;
         fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
         fn SetLayeredWindowAttributes(hwnd: isize, key: u32, alpha: u8, flags: u32) -> i32;
         fn GetAsyncKeyState(key: i32) -> i16;
@@ -73,6 +78,10 @@ mod imp {
     #[link(name = "gdi32")]
     extern "system" {
         fn CreateSolidBrush(color: u32) -> isize;
+        fn CreateCompatibleDC(hdc: isize) -> isize;
+        fn DeleteDC(hdc: isize) -> i32;
+        fn CreateCompatibleBitmap(hdc: isize, width: i32, height: i32) -> isize;
+        fn BitBlt(dest: isize, x: i32, y: i32, width: i32, height: i32, src: isize, sx: i32, sy: i32, rop: u32) -> i32;
         fn DeleteObject(object: isize) -> i32;
         fn SetTextColor(dc: isize, color: u32) -> u32;
         fn SetBkMode(dc: isize, mode: i32) -> i32;
@@ -93,6 +102,8 @@ mod imp {
         right: i32,
         bottom: i32,
     }
+    #[repr(C)]
+    struct PaintStruct { hdc: isize, erase: i32, rect: Rect, restore: i32, update: i32, reserved: [u8;32] }
     #[link(name = "kernel32")]
     extern "system" {
         fn GetModuleHandleW(name: *const u16) -> isize;
@@ -120,14 +131,53 @@ mod imp {
         x: i32,
         y: i32,
     }
-    static ESC_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     unsafe extern "system" fn proc(hwnd: isize, msg: u32, w: usize, l: isize) -> isize {
-        if msg == 0x0100 && w == 27 {
-            ESC_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
-            DestroyWindow(hwnd);
-            return 0;
+        match msg {
+            0x000f => {
+                let mut ps: PaintStruct = std::mem::zeroed();
+                let dc = BeginPaint(hwnd, &mut ps);
+                if dc != 0 {
+                    let mem = CreateCompatibleDC(dc);
+                    if mem != 0 {
+                        let width = GetSystemMetrics(0).max(1);
+                        let height = GetSystemMetrics(1).max(1);
+                        let bitmap = CreateCompatibleBitmap(dc, width, height);
+                        if bitmap != 0 {
+                            let old = SelectObject(mem, bitmap);
+                            if old != 0 {
+                                let brush = CreateSolidBrush(0x00030102);
+                                if brush != 0 {
+                                    FillRect(mem, &Rect { left:0, top:0, right:width, bottom:height }, brush);
+                                    DeleteObject(brush);
+                                }
+                                let word = wide("DAMN");
+                                let face = wide("Impact");
+                                let font = CreateFontW(-120, 0, 0, 0, 900, 0, 0, 0, 1, 0, 0, 3, 0, face.as_ptr());
+                                if font != 0 {
+                                    let prev = SelectObject(mem, font);
+                                    if prev != 0 {
+                                        SetBkMode(mem, 1);
+                                        SetTextColor(mem, 0x00172eff);
+                                        TextOutW(mem, width / 3, height / 2, word.as_ptr(), (word.len() - 1) as i32);
+                                        SelectObject(mem, prev);
+                                    }
+                                    DeleteObject(font);
+                                }
+                                BitBlt(dc, 0, 0, width, height, mem, 0, 0, 0x00cc0020);
+                                SelectObject(mem, old);
+                            }
+                            DeleteObject(bitmap);
+                        }
+                        DeleteDC(mem);
+                    }
+                    EndPaint(hwnd, &ps);
+                }
+                0
+            }
+            0x0010 => { DestroyWindow(hwnd); 0 }
+            0x0100 if w == 27 => { DestroyWindow(hwnd); 0 }
+            _ => DefWindowProcW(hwnd, msg, w, l),
         }
-        DefWindowProcW(hwnd, msg, w, l)
     }
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -137,110 +187,32 @@ mod imp {
             let instance = GetModuleHandleW(null());
             let name = wide("JustDamnOverlayWindow");
             let title = wide("just-damn");
-            let class = WndClass {
-                style: 0,
-                proc,
-                extra: 0,
-                window_extra: 0,
-                instance,
-                icon: 0,
-                cursor: 0,
-                brush: 0,
-                menu: null(),
-                name: name.as_ptr(),
-            };
-            if RegisterClassW(&class) == 0 {
-                return Err(io::Error::last_os_error());
-            }
+            let class = WndClass { style:0, proc, extra:0, window_extra:0, instance, icon:0, cursor:0, brush:0, menu:null(), name:name.as_ptr() };
+            if RegisterClassW(&class) == 0 { return Err(io::Error::last_os_error()); }
             let mut ex = 0x00080008 | 0x00000080;
-            if c.click_through {
-                ex |= 0x00000020 | 0x08000000;
-            }
-            let hwnd = CreateWindowExW(
-                ex,
-                name.as_ptr(),
-                title.as_ptr(),
-                0x80000000u32,
-                0,
-                0,
-                GetSystemMetrics(0),
-                GetSystemMetrics(1),
-                0,
-                0,
-                instance,
-                null(),
-            );
-            if hwnd == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            if c.opaque {
-                SetLayeredWindowAttributes(hwnd, 0, 255, 2);
-            } else {
-                SetLayeredWindowAttributes(hwnd, 0x010101, 0, 1);
-            }
-            if c.esc_to_exit {
-                GetAsyncKeyState(27);
-            }
-            ShowWindow(hwnd, if c.click_through { 4 } else { 5 });
-            ESC_REQUESTED.store(false, std::sync::atomic::Ordering::Relaxed);
+            if c.click_through { ex |= 0x00000020 | 0x08000000; }
+            let width = GetSystemMetrics(0).max(1);
+            let height = GetSystemMetrics(1).max(1);
+            let hwnd = CreateWindowExW(ex, name.as_ptr(), title.as_ptr(), 0x80000000, 0, 0, width, height, 0, 0, instance, null());
+            if hwnd == 0 { return Err(io::Error::last_os_error()); }
+            let ok = if c.opaque { SetLayeredWindowAttributes(hwnd, 0, 255, 2) } else { SetLayeredWindowAttributes(hwnd, 0x00030102, 0, 1) };
+            if ok == 0 { let err = io::Error::last_os_error(); DestroyWindow(hwnd); return Err(err); }
+            SetWindowPos(hwnd, -1, 0, 0, width, height, 0x0040 | if c.click_through {0x0010} else {0});
+            ShowWindow(hwnd, if c.click_through {4} else {5});
+            InvalidateRect(hwnd, null(), 0);
+            UpdateWindow(hwnd);
             let start = Instant::now();
-            let width = GetSystemMetrics(0);
-            let height = GetSystemMetrics(1);
-            let dc = GetDC(hwnd);
-            if dc == 0 {
-                DestroyWindow(hwnd);
-                return Err(io::Error::last_os_error());
-            }
-            let brush = CreateSolidBrush(if c.opaque { 0x0009090b } else { 0x00010101 });
-            if brush == 0 {
-                ReleaseDC(hwnd, dc);
-                DestroyWindow(hwnd);
-                return Err(io::Error::last_os_error());
-            }
-            let bounds = Rect { left: 0, top: 0, right: width, bottom: height };
-            SetBkMode(dc, 1);
-            SetTextColor(dc, 0x00172eff);
-            let face = wide("Arial");
-            let mut last_draw = Instant::now() - c.interval;
-            let mut hit = 0usize;
             let mut msg: Msg = std::mem::zeroed();
-            while start.elapsed() < c.duration
-                && !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed)
-            {
+            while start.elapsed() < c.duration {
                 while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
+                    if msg.message == 0x0002 { return Ok(()); }
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
-                if c.esc_to_exit && GetAsyncKeyState(27) < 0 {
-                    break;
-                }
-                if last_draw.elapsed() >= c.interval && hit < c.max_hits {
-                    if hit == 0 || c.opaque {
-                        FillRect(dc, &bounds, brush);
-                    }
-                    let word = crate::damn_variant(c.variant, c.loud.unwrap_or(true));
-                    let wide_word: Vec<u16> = word.encode_utf16().collect();
-                    let size_span = c.max_font_size.saturating_sub(c.min_font_size);
-                    let size = c.min_font_size + ((hit as u32 * 37) % (size_span + 1));
-                    let font = CreateFontW(-(size as i32), 0, 0, 0, 900, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr());
-                    if font != 0 {
-                        let previous = SelectObject(dc, font);
-                        let x = ((hit as i32 * 239 + 71) % width.max(1)).min(width.saturating_sub(1));
-                        let y = ((hit as i32 * 151 + 49) % height.max(1)).min(height.saturating_sub(1));
-                        TextOutW(dc, x, y, wide_word.as_ptr(), wide_word.len() as i32);
-                        SelectObject(dc, previous);
-                        DeleteObject(font);
-                    }
-                    hit += 1;
-                    last_draw = Instant::now();
-                }
-                std::thread::sleep(Duration::from_millis(33));
+                if c.esc_to_exit && GetAsyncKeyState(27) < 0 { break; }
+                std::thread::sleep(Duration::from_millis(20));
             }
-            DeleteObject(brush);
-            ReleaseDC(hwnd, dc);
-            if !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) {
-                DestroyWindow(hwnd);
-            }
+            DestroyWindow(hwnd);
         }
         Ok(())
     }
