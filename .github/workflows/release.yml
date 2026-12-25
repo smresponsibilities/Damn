@@ -76,16 +76,20 @@ jobs:
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb python3-gi python3-gi-cairo gir1.2-gtk-3.0 imagemagick python3-pil
+          sudo apt-get install -y xvfb python3-gi python3-gi-cairo gir1.2-gtk-3.0 imagemagick python3-pil openbox xdotool x11-utils xcompmgr
           mkdir -p "$RUNNER_TEMP/prerelease-linux"
           Xvfb :99 -screen 0 1280x720x24 >/dev/null 2>&1 &
           XVFB_PID=$!
           trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
           sleep 2
+          DISPLAY=:99 openbox >/tmp/just-damn-openbox.log 2>&1 &
+          DISPLAY=:99 xcompmgr -c >/tmp/just-damn-compositor.log 2>&1 &
+          sleep 2
           BIN="$PWD/unpack/just-damn"
           DISPLAY=:99 "$BIN" --duration 3.5 --opaque --interval 120 --max-hits 16 &
           APP_PID=$!
           sleep 0.45
+          DISPLAY=:99 xwininfo -root -tree
           DISPLAY=:99 import -window root "$RUNNER_TEMP/prerelease-linux/native-overlay-linux-early.png"
           sleep 1.9
           DISPLAY=:99 import -window root "$RUNNER_TEMP/prerelease-linux/native-overlay-linux-late.png"
