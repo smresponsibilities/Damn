@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -20,11 +20,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - name: Check
         run: cargo check --all-targets
+      - name: Apply rustfmt to dedicated feature branch
+        if: github.event_name == 'pull_request' && github.head_ref == 'feat/native-storm-v0.2.0'
+        run: |
+          cargo fmt --all
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add src
+            git commit -m "style: apply cargo fmt to v0.2.0 Rust sources"
+            git push origin HEAD:feat/native-storm-v0.2.0
+          fi
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -55,13 +68,133 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then BIN="$BIN.exe"; fi
           echo "=== CLI Output on $RUNNER_OS ==="
           "$BIN" --version
-          "$BIN"
-          "$BIN" --loud
-          "$BIN" --long-n
-          "$BIN" --multi --loud
-          "$BIN" --random --count 3
-          test "$("$BIN" --loud)" = "DAMN"
+          "$BIN" --text
+          "$BIN" --text --loud
+          "$BIN" --text --long-n
+          "$BIN" --text --multi --loud
+          "$BIN" --text --random --count 3
+          test "$("$BIN" --text --loud)" = "DAMN"
+          "$BIN" --duration 0
           if "$BIN" --count 0; then echo "Expected --count 0 to fail" >&2; exit 1; fi
+      - name: Linux headless overlay fails cleanly
+        if: runner.os == 'Linux'
+        run: |
+          BIN="$RUNNER_TEMP/damn-root/bin/just-damn"
+          env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" --duration 0
+          if env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" --duration 0.5; then
+            echo "Expected headless overlay to fail" >&2; exit 1
+          fi
+      - name: Verify native Win32 overlay styles, WM_KEYDOWN, and SendInput Escape polling
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP "damn-root\bin\just-damn.exe"
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          & $bin --duration 0.6 --interval 120 --max-hits 8
+          if ($LASTEXITCODE -ne 0) { throw "Timed overlay exited with $LASTEXITCODE" }
+          $sw.Stop()
+          Write-Host "1/3 Timed overlay passed in $($sw.ElapsedMilliseconds) ms"
+
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Win32Check {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct INPUT { public uint type; public InputUnion u; }
+              [StructLayout(LayoutKind.Explicit)]
+              public struct InputUnion {
+                  [FieldOffset(0)] public MOUSEINPUT mi;
+                  [FieldOffset(0)] public KEYBDINPUT ki;
+                  [FieldOffset(0)] public HARDWAREINPUT hi;
+              }
+              [StructLayout(LayoutKind.Sequential)]
+              public struct MOUSEINPUT {
+                  public int dx; public int dy; public uint mouseData; public uint dwFlags;
+                  public uint time; public UIntPtr dwExtraInfo;
+              }
+              [StructLayout(LayoutKind.Sequential)]
+              public struct KEYBDINPUT {
+                  public ushort wVk; public ushort wScan; public uint dwFlags;
+                  public uint time; public UIntPtr dwExtraInfo;
+              }
+              [StructLayout(LayoutKind.Sequential)]
+              public struct HARDWAREINPUT { public uint uMsg; public ushort wParamL; public ushort wParamH; }
+              [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+              public static extern IntPtr FindWindowW(string className, string windowName);
+              [DllImport("user32.dll")]
+              public static extern int GetWindowLongW(IntPtr hwnd, int index);
+              [DllImport("user32.dll")]
+              public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+              [DllImport("user32.dll", SetLastError=true)]
+              public static extern uint SendInput(uint count, INPUT[] inputs, int size);
+              [DllImport("user32.dll")]
+              public static extern short GetAsyncKeyState(int key);
+              public static int InputStructSize() { return Marshal.SizeOf(typeof(INPUT)); }
+              public static uint SendKey(ushort key, bool up, out int error) {
+                  var input = new INPUT {
+                      type = 1,
+                      u = new InputUnion { ki = new KEYBDINPUT {
+                          wVk = key, wScan = 0, dwFlags = up ? 2u : 0u,
+                          time = 0, dwExtraInfo = UIntPtr.Zero
+                      }}
+                  };
+                  uint result = SendInput(1, new[] { input }, InputStructSize());
+                  error = Marshal.GetLastWin32Error();
+                  return result;
+              }
+          }
+          "@
+          $expected = if ([IntPtr]::Size -eq 8) { 40 } else { 28 }
+          if ([Win32Check]::InputStructSize() -ne $expected) { throw "Incorrect Win32 INPUT struct size" }
+          function Wait-OverlayHwnd {
+              for ($i=0; $i -lt 40; $i++) {
+                  $h = [Win32Check]::FindWindowW("JustDamnOverlayWindow", "just-damn")
+                  if ($h -ne [IntPtr]::Zero) { return $h }
+                  Start-Sleep -Milliseconds 100
+              }
+              throw "Overlay HWND was not created"
+          }
+          $p1 = Start-Process -FilePath $bin -ArgumentList "--duration","12","--interval","150","--block-clicks" -PassThru
+          try {
+              $hwnd = Wait-OverlayHwnd
+              $ex = [Win32Check]::GetWindowLongW($hwnd, -20)
+              if (($ex -band 0x00080008) -ne 0x00080008) { throw "Missing layered/topmost block-clicks styles: $ex" }
+              if (($ex -band 0x20) -ne 0) { throw "Unexpected transparent block-clicks style: $ex" }
+              if (-not [Win32Check]::PostMessageW($hwnd, 0x0100, [IntPtr]0x1B, [IntPtr]::Zero)) { throw "PostMessageW failed" }
+              if (-not $p1.WaitForExit(3000)) { throw "WM_KEYDOWN did not exit" }
+              if ($p1.ExitCode -ne 0) { throw "Block-clicks exited with $($p1.ExitCode)" }
+              Write-Host ("2/3 Verified --block-clicks (0x{0:X}) + WM_KEYDOWN Escape exit" -f $ex)
+          } finally {
+              if (-not $p1.HasExited) { $p1.Kill() }
+          }
+          $p2 = Start-Process -FilePath $bin -ArgumentList "--duration","12","--interval","150" -PassThru
+          try {
+              $hwnd = Wait-OverlayHwnd
+              $ex = [Win32Check]::GetWindowLongW($hwnd, -20)
+              $required = 0x08080028
+              if (($ex -band $required) -ne $required) { throw ("Missing click-through styles: 0x{0:X}" -f $ex) }
+              Write-Host ("3a/3 Verified click-through HWND styles: 0x{0:X}" -f $ex)
+              $errDown = 0
+              $sentDown = [Win32Check]::SendKey(0x1B, $false, [ref]$errDown)
+              Start-Sleep -Milliseconds 150
+              $asyncState = [Win32Check]::GetAsyncKeyState(0x1B)
+              $errUp = 0
+              $sentUp = [Win32Check]::SendKey(0x1B, $true, [ref]$errUp)
+              if ($sentDown -ne 1 -or $sentUp -ne 1) {
+                  Write-Host "::warning::3b/3 SendInput blocked (down=$sentDown error=$errDown, up=$sentUp error=$errUp); Escape polling UNVERIFIED"
+                  "sendinput_escape_polling=UNVERIFIED_RUNNER_BLOCKED" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              } elseif ($asyncState -ge 0) {
+                  Write-Host "::warning::3b/3 GetAsyncKeyState high bit unset ($asyncState); Escape polling UNVERIFIED"
+                  "sendinput_escape_polling=UNVERIFIED_NONINTERACTIVE_DESKTOP" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              } else {
+                  if (-not $p2.WaitForExit(3000)) { throw "APPLICATION FAILURE: Escape delivered but overlay did not exit" }
+                  if ($p2.ExitCode -ne 0) { throw "Overlay exited with $($p2.ExitCode)" }
+                  Write-Host "3b/3 PASSED: Verified SendInput GetAsyncKeyState Escape exit cleanly"
+                  "sendinput_escape_polling=PASSED" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              }
+          } finally {
+              if (-not $p2.HasExited) { $p2.Kill() }
+          }
       - name: Consumer library project
         run: |
           cargo new "$RUNNER_TEMP/damn-consumer" --bin

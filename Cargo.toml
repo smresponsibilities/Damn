@@ -1,16 +1,22 @@
 [package]
 name = "just-damn"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.74"
 authors = ["Shivam Mahajan"]
-description = "Zero-dependency joke crate and CLI with classic, stretched, and native popup DAMNs."
+description = "Zero-dependency joke crate and native full-screen DAMN storm overlay CLI."
 license = "MIT"
 readme = "README.md"
 homepage = "https://smresponsibilities.github.io/Damn/"
 repository = "https://github.com/smresponsibilities/Damn"
-keywords = ["damn", "joke", "cli", "popup", "humor"]
+keywords = ["damn", "joke", "cli", "overlay", "humor"]
 categories = ["command-line-utilities", "games"]
 include = ["src/**", "Cargo.toml", "README.md", "LICENSE"]
 
 [dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
+opt-level = "s"

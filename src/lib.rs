@@ -1,6 +1,15 @@
-//! # just-damn
-//!
-//! Zero dependencies. Text and native UI output.
+mod overlay;
+pub use overlay::OverlayConfig;
+
+/// Launch the default ten-second full-screen overlay.
+pub fn smash_screen() -> io::Result<()> {
+    overlay::run_overlay(&OverlayConfig::default())
+}
+
+/// Launch the full-screen overlay with custom settings.
+pub fn smash_screen_with(config: &OverlayConfig) -> io::Result<()> {
+    overlay::run_overlay(config)
+}
 
 use std::io;
 use std::process::Command;
