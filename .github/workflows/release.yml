@@ -121,7 +121,9 @@ jobs:
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing.Common
-          Add-Type -ReferencedAssemblies @([System.Drawing.Bitmap].Assembly.Location) @"
+          $drawingRefs = @([System.Drawing.Bitmap].Assembly.Location, [System.Drawing.Color].Assembly.Location)
+          $drawingRefs += [System.Drawing.Bitmap].GetInterfaces() | ForEach-Object { $_.Assembly.Location }
+          Add-Type -ReferencedAssemblies ($drawingRefs | Sort-Object -Unique) @"
           using System;
           using System.Drawing;
           using System.Drawing.Imaging;
