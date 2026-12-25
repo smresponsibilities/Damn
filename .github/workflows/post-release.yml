@@ -1,0 +1,91 @@
+name: Post-release acceptance
+
+on:
+  workflow_run:
+    workflows: ["Release to crates.io"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published crate version to verify
+        required: true
+        default: "0.1.0"
+
+permissions:
+  contents: read
+
+jobs:
+  published-package:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '0.1.0' }}
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Wait for crates.io indexing
+        run: |
+          for attempt in {1..18}; do
+            if cargo search just-damn --limit 1 | grep -E '^just-damn = "'; then exit 0; fi
+            echo "Index not ready: attempt $attempt/18"
+            sleep 20
+          done
+          exit 1
+      - name: Install actual published CLI (not repository checkout)
+        run: |
+          cargo install just-damn --version "$VERSION" --locked --root "$RUNNER_TEMP/damn-installed"
+          BIN="$RUNNER_TEMP/damn-installed/bin/just-damn"
+          if [[ "$RUNNER_OS" == Windows ]]; then BIN="$BIN.exe"; fi
+          "$BIN" --version | tee "$RUNNER_TEMP/damn-version.txt"
+          grep -F "$VERSION" "$RUNNER_TEMP/damn-version.txt"
+          test "$("$BIN" --loud)" = "DAMN"
+          "$BIN" --help
+          "$BIN" --long-n 8
+          "$BIN" --multi 4
+          "$BIN" --random --count 3
+          "$BIN" --visual
+          if "$BIN" --count 0; then echo "Invalid count unexpectedly accepted"; exit 1; fi
+      - name: Fresh consumer uses crates.io dependency
+        run: |
+          cargo new "$RUNNER_TEMP/damn-registry-consumer" --bin
+          cd "$RUNNER_TEMP/damn-registry-consumer"
+          cargo add "just-damn@$VERSION"
+          cat > src/main.rs <<'RS'
+          use just_damn::{damn, loud_damn, trigger_damn, DamnMode, DamnVariant};
+          fn main() {
+              assert_eq!(damn(), "damn");
+              assert_eq!(loud_damn(), "DAMN");
+              assert_eq!(just_damn::damn!(), "damn");
+              assert!(!trigger_damn(DamnMode::Text, DamnVariant::Random, true).unwrap().is_empty());
+              println!("Published library consumer PASS");
+          }
+          RS
+          cargo run --locked
+      - name: Write acceptance summary
+        if: always()
+        run: |
+          echo "OS: $RUNNER_OS" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published crate: just-damn $VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "CLI and registry-only consumer tests completed; inspect step results above." >> "$GITHUB_STEP_SUMMARY"
+
+  public-endpoints:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify GitHub release and live Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/smresponsibilities/Damn/releases/tags/v0.1.0 --jq '.tag_name' | grep -Fx v0.1.0
+          curl --fail --location --retry 5 --retry-delay 5 --silent --show-error https://smresponsibilities.github.io/Damn/ -o /tmp/damn-site.html
+          grep -qi '<html' /tmp/damn-site.html
+          curl --fail --location --retry 5 --retry-delay 5 --silent --show-error https://crates.io/api/v1/crates/just-damn/0.1.0 -o /tmp/damn-crate.json
+          python3 -c 'import json; d=json.load(open("/tmp/damn-crate.json")); assert d["version"]["num"] == "0.1.0"'
+          echo "Release, crates.io registry API, and Pages: PASS" >> "$GITHUB_STEP_SUMMARY"
