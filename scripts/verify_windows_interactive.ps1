@@ -22,6 +22,7 @@ public static class JDInteractive {
   public ushort vk,scan;public uint flags,time;public UIntPtr extra;
  }
  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+ [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls,string title);
  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
@@ -45,6 +46,7 @@ public static class JDInteractive {
  public static void Escape() {
   Send(new INPUT{type=1,u=new UNION{ki=new KEYBDINPUT{vk=27}}});
   Thread.Sleep(150);
+  Console.WriteLine("interactive_escape_key_state_during_hold="+GetAsyncKeyState(27));
   Send(new INPUT{type=1,u=new UNION{ki=new KEYBDINPUT{vk=27,flags=2}}});
  }
  public static int[] Capture(IntPtr hwnd,string path) {
@@ -97,6 +99,22 @@ $t.add_Tick({
 $t.Start()
 [System.Windows.Forms.Application]::Run($f)
 '@ | Set-Content $targetScript -Encoding UTF8
+function StartOverlay([string[]]$ArgsList) {
+ $psi=New-Object System.Diagnostics.ProcessStartInfo
+ $psi.FileName=$Bin
+ $psi.Arguments=($ArgsList -join " ")
+ $psi.UseShellExecute=$false
+ $psi.CreateNoWindow=$true
+ return [System.Diagnostics.Process]::Start($psi)
+}
+function AssertEscapeExit($proc,[string]$mode) {
+ $exited=$proc.WaitForExit(3000)
+ Write-Host "interactive_${mode}_escape_wait_exited=$exited"
+ if(!$exited){throw "ESCAPE TIMEOUT ($mode): process still running after 3s"}
+ $proc.Refresh()
+ Write-Host "interactive_${mode}_escape_exit_code=$($proc.ExitCode)"
+ if($proc.ExitCode -ne 0){throw "ESCAPE EXIT CODE FAILURE ($mode): $($proc.ExitCode)"}
+}
 function ReadClicks {if(Test-Path $clicks){return [int]((Get-Content $clicks -Raw).Trim())};return 0}
 function ResetClicks {
  Set-Content $reset "1"
@@ -129,7 +147,7 @@ try {
  Write-Host "interactive_pre_blue=$($pre[1])"
  if($pre[1] -lt 5000){throw "Target blue pixels missing before overlay"}
  ResetClicks
- $p=Start-Process -FilePath $Bin -ArgumentList @("--duration","12","--interval","120") -NoNewWindow -PassThru
+ $p=StartOverlay @("--duration","12","--interval","120")
  try {
   $hwnd=WaitOverlay
   if(![JDInteractive]::SetWindowPos($targetHwnd,[IntPtr]::Zero,0,0,0,0,0x0043)){throw "Target Z-order adjustment failed"}
@@ -153,12 +171,12 @@ try {
   $count=ReadClicks;Write-Host "interactive_clickthrough_delivered=$count"
   if($count -lt 1){throw "Target did not receive click through overlay"}
   [JDInteractive]::Escape()
-  if(!$p.WaitForExit(3000) -or $p.ExitCode -ne 0){throw "Transparent overlay Escape exit failed"}
+  AssertEscapeExit $p "transparent"
   Write-Host "interactive_transparent_escape=PASSED"
  } finally {if(!$p.HasExited){$p.Kill()}}
  ResetClicks
  [void][JDInteractive]::SetForegroundWindow($targetHwnd)
- $p=Start-Process -FilePath $Bin -ArgumentList @("--duration","12","--interval","120","--opaque","--block-clicks") -NoNewWindow -PassThru
+ $p=StartOverlay @("--duration","12","--interval","120","--opaque","--block-clicks")
  try {
   $hwnd=WaitOverlay;Start-Sleep -Milliseconds 600
   $hit=[JDInteractive]::WindowFromPoint($pt)
@@ -168,7 +186,7 @@ try {
   $count=ReadClicks;Write-Host "interactive_blocking_delivered=$count"
   if($count -ne 0){throw "Click leaked through blocking overlay"}
   [JDInteractive]::Escape()
-  if(!$p.WaitForExit(3000) -or $p.ExitCode -ne 0){throw "Blocking overlay Escape exit failed"}
+  AssertEscapeExit $p "blocking"
   Write-Host "interactive_blocking_escape=PASSED"
  } finally {if(!$p.HasExited){$p.Kill()}}
 } finally {
