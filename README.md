@@ -14,17 +14,27 @@ Zero-dependency Rust library and CLI: classic `damn`, stretched variants, text o
 
 This is a **website screenshot**, not a native desktop overlay screenshot. Post-release CI also uploads desktop, tablet, and mobile screenshots as downloadable artifacts. The image is generated from the real `site/` source in Chromium; the README image appears after the screenshot publishing job succeeds.
 
-## Install v0.2.0
+## Install (v0.2.1 candidate — not published)
 
 Requires Rust/Cargo ([rustup.rs](https://rustup.rs/)):
 
 ```sh
-cargo install just-damn --version 0.2.0 --locked
+cargo install just-damn
 just-damn --version
 just-damn --help
 ```
 
-For a Rust project: `cargo add just-damn@0.2.0`.
+For a Rust project: `cargo add just-damn`. The v0.2.1 overlay is currently under review; these registry commands install the published version, not the PR candidate.
+
+## Native overlay platform support (v0.2.1 candidate)
+
+| Platform | Full-screen overlay | Text | Popup |
+| --- | --- | --- | --- |
+| Windows | Win32 layered GDI renderer; CI validation pending physical desktop acceptance | Supported | Supported |
+| Linux | GTK3/Cairo (requires python3-gi, python3-gi-cairo, gir1.2-gtk-3.0); click-through fails closed when unavailable | Supported | zenity / notify-send |
+| macOS | Unsupported; fails closed (use --text or --popup) | Supported | osascript |
+
+The interactive website and its social preview are **browser renderings**, not native Windows/Linux desktop overlay screenshots. Native overlay PNGs are captured separately in CI artifacts.
 
 ## Run it locally
 
