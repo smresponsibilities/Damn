@@ -97,7 +97,7 @@ mod imp {
     use std::io::{self, Write};
     use std::process::{Command, Stdio};
 
-    const LINUX_OVERLAY_PY: &str = r#"
+    const LINUX_OVERLAY_PY: &str = r###"
 import ctypes, math, os, random, signal, sys, time
 words = [line.strip() for line in sys.stdin if line.strip()] or ["DAMN"]
 duration_ms = int(os.environ.get("JD_DURATION_MS", "10000"))
@@ -310,7 +310,7 @@ elif click_through:
     sys.exit(1)
 else:
     run_tk()
-"#;
+"###;
 
     pub fn run(config: &OverlayConfig) -> io::Result<()> {
         if config.duration.is_zero() {
