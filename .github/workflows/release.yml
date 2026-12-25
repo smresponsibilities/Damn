@@ -74,7 +74,7 @@ jobs:
           if ((& ./unpack/just-damn.exe --text --loud) -ne "DAMN") { throw "Packaged binary text check failed" }
       - uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.target }}
+          name: dist-${{ matrix.target }}
           path: dist/*
   prerelease-verify:
     needs: build-binaries
@@ -82,17 +82,18 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-*
+          pattern: dist-*
           path: dist-artifacts
           merge-multiple: true
       - name: Generate and verify checksums
         run: |
           cd dist-artifacts
           sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 3
           sha256sum -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: release-checksums
+          name: checksums-sha256
           path: dist-artifacts/SHA256SUMS.txt
   publish:
     needs: prerelease-verify
@@ -106,12 +107,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-*
+          pattern: dist-*
           path: dist-artifacts
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: release-checksums
+          name: checksums-sha256
           path: dist-artifacts
       - name: Verify release checksums
         run: cd dist-artifacts && sha256sum -c SHA256SUMS.txt
