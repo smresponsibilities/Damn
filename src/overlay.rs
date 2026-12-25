@@ -59,8 +59,9 @@ mod imp {
     extern "system" { fn GetModuleHandleW(name:*const u16)->isize; }
     #[repr(C)] struct WndClass { style:u32,proc:unsafe extern "system" fn(isize,u32,usize,isize)->isize,extra:i32,window_extra:i32,instance:isize,icon:isize,cursor:isize,brush:isize,menu:*const u16,name:*const u16 }
     #[repr(C)] struct Msg { hwnd:isize,message:u32,w:usize,l:isize,time:u32,x:i32,y:i32 }
+    static ESC_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     unsafe extern "system" fn proc(hwnd:isize,msg:u32,w:usize,l:isize)->isize {
-        if msg==0x0100 && w==27 { DestroyWindow(hwnd); return 0; }
+        if msg==0x0100 && w==27 { ESC_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed); DestroyWindow(hwnd); return 0; }
         DefWindowProcW(hwnd,msg,w,l)
     }
     fn wide(s:&str)->Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
@@ -78,14 +79,15 @@ mod imp {
             if c.opaque {SetLayeredWindowAttributes(hwnd,0,255,2);} else {SetLayeredWindowAttributes(hwnd,0x010101,0,1);}
             if c.esc_to_exit {GetAsyncKeyState(27);}
             ShowWindow(hwnd,if c.click_through {4} else {5});
+            ESC_REQUESTED.store(false, std::sync::atomic::Ordering::Relaxed);
             let start=Instant::now();
             let mut msg:Msg=std::mem::zeroed();
-            while start.elapsed()<c.duration {
+            while start.elapsed()<c.duration && !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) {
                 while PeekMessageW(&mut msg,0,0,0,1)!=0 {TranslateMessage(&msg);DispatchMessageW(&msg);}
                 if c.esc_to_exit && GetAsyncKeyState(27)<0 {break;}
                 std::thread::sleep(Duration::from_millis(33));
             }
-            DestroyWindow(hwnd);
+            if !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) { DestroyWindow(hwnd); }
         }
         Ok(())
     }
