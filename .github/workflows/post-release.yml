@@ -12,7 +12,7 @@ on:
       version:
         description: Published crate version to verify
         required: true
-        default: "0.1.0"
+        default: "0.2.0"
 
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
       run:
         shell: bash
     env:
-      VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '0.1.0' }}
+      VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '0.2.0' }}
     steps:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install actual published CLI (not repository checkout)
@@ -39,11 +39,11 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then BIN="$BIN.exe"; fi
           "$BIN" --version | tee "$RUNNER_TEMP/damn-version.txt"
           grep -F "$VERSION" "$RUNNER_TEMP/damn-version.txt"
-          test "$("$BIN" --loud)" = "DAMN"
+          test "$("$BIN" --text --loud)" = "DAMN"
           "$BIN" --help
-          "$BIN" --long-n
-          "$BIN" --multi
-          "$BIN" --random --count 3
+          "$BIN" --text --long-n
+          "$BIN" --text --multi
+          "$BIN" --text --random --count 3
           # Native popup needs an interactive desktop; skip in headless CI.
           if "$BIN" --count 0; then echo "Invalid count unexpectedly accepted"; exit 1; fi
       - name: Fresh consumer uses crates.io dependency
@@ -75,10 +75,11 @@ jobs:
     steps:
       - name: Verify GitHub release and live Pages
         env:
+          VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '0.2.0' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/smresponsibilities/Damn/releases/tags/v0.1.0 --jq '.tag_name' | grep -Fx v0.1.0
+          gh api "repos/smresponsibilities/Damn/releases/tags/v${VERSION}" --jq '.tag_name' | grep -Fx "v${VERSION}"
           gh api repos/smresponsibilities/Damn/pages --jq '.status + " " + .html_url'
           # Pages may return 403 from GitHub-hosted runners; record HTTP status separately.
           SITE_STATUS=$(curl --location --retry 2 --silent --show-error --output /tmp/damn-site.html --write-out "%{http_code}" https://smresponsibilities.github.io/Damn/ || true)
