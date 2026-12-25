@@ -120,7 +120,8 @@ jobs:
         if: matrix.target == 'x86_64-pc-windows-msvc'
         shell: pwsh
         run: |
-          Add-Type -ReferencedAssemblies System.Drawing @"
+          Add-Type -AssemblyName System.Drawing.Common
+          Add-Type -ReferencedAssemblies @([System.Drawing.Bitmap].Assembly.Location) @"
           using System;
           using System.Drawing;
           using System.Drawing.Imaging;
