@@ -55,13 +55,29 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then BIN="$BIN.exe"; fi
           echo "=== CLI Output on $RUNNER_OS ==="
           "$BIN" --version
-          "$BIN"
-          "$BIN" --loud
-          "$BIN" --long-n
-          "$BIN" --multi --loud
-          "$BIN" --random --count 3
-          test "$("$BIN" --loud)" = "DAMN"
+          "$BIN" --text
+          "$BIN" --text --loud
+          "$BIN" --text --long-n
+          "$BIN" --text --multi --loud
+          "$BIN" --text --random --count 3
+          test "$("$BIN" --text --loud)" = "DAMN"
+          "$BIN" --duration 0
           if "$BIN" --count 0; then echo "Expected --count 0 to fail" >&2; exit 1; fi
+      - name: Linux headless overlay fails cleanly
+        if: runner.os == 'Linux'
+        run: |
+          BIN="$RUNNER_TEMP/damn-root/bin/just-damn"
+          env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" --duration 0
+          if env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" --duration 0.5; then
+            echo "Expected headless overlay to fail" >&2; exit 1
+          fi
+      - name: Windows native overlay timed smoke
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'damn-root/bin/just-damn.exe'
+          & $bin --duration 0.6 --interval 120 --max-hits 8
+          if ($LASTEXITCODE -ne 0) { throw "Overlay failed: $LASTEXITCODE" }
       - name: Consumer library project
         run: |
           cargo new "$RUNNER_TEMP/damn-consumer" --bin
