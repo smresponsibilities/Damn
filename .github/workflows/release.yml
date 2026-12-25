@@ -1,16 +1,17 @@
-name: Release to crates.io
+name: Release Crate and Binaries
 
 on:
   push:
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify:
-    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,6 +19,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - name: Verify tag and crate version
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
           CARGO_VERSION="$(awk -F'"' '/^version =/{print $2; exit}' Cargo.toml)"
@@ -29,13 +31,90 @@ jobs:
           cargo test -- --nocapture
           cargo publish --dry-run
 
-  publish:
+  build-binaries:
     needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-musl}
+          - {os: windows-latest, target: x86_64-pc-windows-msvc}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build actual release binary
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Package Linux binary
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          tar -czf "dist/just-damn-${{ matrix.target }}.tar.gz" -C "target/${{ matrix.target }}/release" just-damn
+          mkdir -p unpack
+          tar -xzf "dist/just-damn-${{ matrix.target }}.tar.gz" -C unpack
+          unpack/just-damn --version
+          test "$(unpack/just-damn --text --loud)" = "DAMN"
+          unpack/just-damn --duration 0
+      - name: Package Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist,unpack | Out-Null
+          Compress-Archive -Path "target/${{ matrix.target }}/release/just-damn.exe" -DestinationPath "dist/just-damn-${{ matrix.target }}.zip"
+          Expand-Archive "dist/just-damn-${{ matrix.target }}.zip" -DestinationPath unpack
+          & ./unpack/just-damn.exe --version
+          if ((& ./unpack/just-damn.exe --text --loud) -ne "DAMN") { throw "Packaged binary text check failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/*
+  prerelease-verify:
+    needs: build-binaries
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist-artifacts
+          merge-multiple: true
+      - name: Generate and verify checksums
+        run: |
+          cd dist-artifacts
+          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums
+          path: dist-artifacts/SHA256SUMS.txt
+  publish:
+    needs: prerelease-verify
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     environment: crates-io
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist-artifacts
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-checksums
+          path: dist-artifacts
+      - name: Verify release checksums
+        run: cd dist-artifacts && sha256sum -c SHA256SUMS.txt
       - name: Publish to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -58,7 +137,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release exists; keeping existing release metadata"
+            gh release upload "$GITHUB_REF_NAME" dist-artifacts/*.tar.gz dist-artifacts/*.zip dist-artifacts/SHA256SUMS.txt --clobber
           else
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" dist-artifacts/*.tar.gz dist-artifacts/*.zip dist-artifacts/SHA256SUMS.txt --title "$GITHUB_REF_NAME" --generate-notes
           fi
