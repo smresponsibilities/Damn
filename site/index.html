@@ -1,98 +1,112 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b0b0e">
-<meta name="description" content="Endless DAMNs in visual or text mode.">
-<title>just-damn</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#09090b"><title>just-damn — impact typography</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@900&family=Barlow+Condensed:ital,wght@0,800;0,900;1,900&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#0b0b0e;--text:#f5f5f7;--muted:#9a9aa6;--accent:#ff4d4d}
-*{box-sizing:border-box;margin:0;padding:0}
-html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:system-ui,sans-serif}
-#visual-stage{position:fixed;inset:0;overflow:hidden;cursor:crosshair}
-#text-stage{position:fixed;inset:0;display:none;padding:24px 24px 90px;overflow-y:auto;font:16px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;user-select:text;cursor:pointer}
-.mode-text #visual-stage{display:none}.mode-text #text-stage{display:block}
-.damn-hit{position:fixed;pointer-events:none;font-family:Impact,'Arial Black',system-ui,sans-serif;font-weight:900;letter-spacing:-.04em;line-height:.9;white-space:nowrap;text-shadow:0 6px 24px #0009;animation:smash 340ms cubic-bezier(.16,1,.3,1) forwards}
-@keyframes smash{0%{opacity:0;transform:translate(-50%,-50%) rotate(var(--rot)) scale(2.4)}70%{opacity:1;transform:translate(-50%,-50%) rotate(var(--rot)) scale(.92)}100%{opacity:.95;transform:translate(-50%,-50%) rotate(var(--rot)) scale(1)}}
-.text-line{word-break:break-all}.text-line span{color:var(--muted);margin-right:10px;font-size:12px}
-.dock{position:fixed;right:16px;bottom:16px;z-index:9999;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-.pill{padding:8px 12px;border-radius:999px;border:1px solid #ffffff24;background:#18181ed6;backdrop-filter:blur(8px);color:var(--text);font:12px ui-monospace,Menlo,Consolas,monospace;cursor:pointer}
-.pill:hover,.pill:focus-visible{border-color:#ffffff88}.pill strong{color:var(--accent)}
-@media(prefers-reduced-motion:reduce){.damn-hit{animation:none;transform:translate(-50%,-50%) rotate(var(--rot))}}
-</style>
-</head>
+:root{color-scheme:dark;--bg:#09090b;--bone:#f4f2ec;--red:#ff2e17;--acid:#e5ff3d;--muted:#85858e;--mono:'IBM Plex Mono',monospace;--display:'Barlow Condensed',Impact,sans-serif}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--bone);font-family:var(--mono);touch-action:manipulation}
+.backdrop{position:fixed;inset:0;pointer-events:none;background-image:radial-gradient(circle at center,transparent 35%,#000a 100%),radial-gradient(#f4f2ec14 1px,transparent 1px);background-size:100% 100%,28px 28px}
+#camera{position:fixed;inset:0;transform:translate3d(0,0,0);will-change:transform}
+#fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+#visual{position:absolute;inset:0;overflow:hidden;cursor:crosshair}
+.hit{position:absolute;white-space:nowrap;pointer-events:none;font:900 100px/.85 var(--display);letter-spacing:-.03em;transform:translate3d(-50%,-50%,0) rotate(var(--rot));animation:slam .3s cubic-bezier(.12,.96,.24,1) both;text-shadow:0 10px 30px #000a;transition:opacity .3s ease}
+.hit.wide{font-family:Archivo,Impact,sans-serif}.hit.italic{font-style:italic}
+.hit.red{color:var(--red)}.hit.outline{color:transparent;-webkit-text-stroke:var(--stroke) var(--bone);text-shadow:none}.hit.outline-red{color:transparent;-webkit-text-stroke:var(--stroke) var(--red);text-shadow:none}
+.hit.stamp{background:var(--acid);color:var(--bg);padding:.06em .15em}.hit.stamp-red{background:var(--red);color:var(--bone);padding:.06em .15em}
+@keyframes slam{0%{opacity:0;transform:translate3d(-50%,-50%,0) rotate(var(--rot)) scale(2.3)}60%{opacity:1;transform:translate3d(-50%,-50%,0) rotate(var(--rot)) scale(.92)}100%{opacity:1;transform:translate3d(-50%,-50%,0) rotate(var(--rot)) scale(1)}}
+#text-stage{position:fixed;inset:0;display:none;overflow:auto;padding:76px clamp(20px,5vw,64px) 120px;user-select:text}
+.mode-text #camera{display:none}.mode-text #text-stage{display:block}
+#stream{max-width:1120px;margin:auto;display:flex;flex-wrap:wrap;align-items:baseline;gap:12px 18px}
+.word{cursor:copy;overflow-wrap:anywhere;max-width:100%;font:900 clamp(24px,4vw,58px)/1 var(--display);animation:pop .2s ease both}.word:hover{color:var(--acid)}.word.mono{font:500 clamp(13px,1.7vw,20px)/1.4 var(--mono);color:#b8b8bd}.word.red{color:var(--red)}.word.tag{font:600 14px var(--mono);background:var(--bone);color:var(--bg);padding:4px 8px}
+@keyframes pop{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.hud{position:fixed;z-index:10;top:16px;left:18px;right:18px;display:flex;align-items:center;justify-content:space-between;pointer-events:none;font:600 11px var(--mono);letter-spacing:.07em}
+.brand{display:flex;align-items:center;gap:9px}.dot{width:7px;height:7px;border-radius:50%;background:var(--red);box-shadow:0 0 12px var(--red)}.hint{color:var(--muted);font-weight:400}.hud-right{display:flex;align-items:center;gap:14px;pointer-events:auto}.count{color:var(--muted);font-variant-numeric:tabular-nums}
+button{cursor:pointer;font-family:var(--mono)}.clear{background:#101014cc;border:1px solid #ffffff30;border-radius:6px;color:var(--bone);font-size:11px;padding:6px 10px}
+.dock-wrap{position:fixed;z-index:20;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);max-width:calc(100vw - 20px)}
+.dock{display:flex;align-items:center;gap:4px;padding:5px;max-width:100%;overflow-x:auto;background:#111115df;border:1px solid #ffffff25;border-radius:12px;backdrop-filter:blur(14px);box-shadow:0 16px 45px #000b}
+.seg{display:flex;background:#ffffff0a;border-radius:8px;padding:2px}.btn{white-space:nowrap;border:0;background:transparent;color:var(--muted);padding:8px 10px;border-radius:7px;font:500 11px var(--mono)}.btn:hover{color:var(--bone)}.btn.active{background:var(--bone);color:var(--bg);font-weight:600}.btn strong{color:var(--bone)}.btn.sfx-on{color:var(--acid)}.sep{height:18px;width:1px;flex:none;background:#ffffff28;margin:0 2px}.cash{color:var(--red)}
+@media(max-width:640px){.hint{display:none}.btn{font-size:10px;padding:7px 8px}}
+@media(prefers-reduced-motion:reduce){.hit,.word{animation:none}}
+</style></head>
 <body>
-<main id="visual-stage" aria-label="Visual DAMN smash stage"></main>
-<section id="text-stage" aria-label="Text DAMN stream"></section>
-<div class="dock" role="toolbar" aria-label="Controls">
-<button id="mode-btn" class="pill" type="button">mode: <strong>visual</strong></button>
-<button id="style-btn" class="pill" type="button">style: <strong>mix</strong></button>
-<button id="copy-btn" class="pill" type="button">cargo add just-damn</button>
-</div>
+<div class="backdrop" aria-hidden="true"></div>
+<header class="hud"><div class="brand"><span class="dot"></span>just-damn <span class="hint">· click / hold / press any key</span></div><div class="hud-right"><span id="count" class="count">0000</span><button id="clear" class="clear">CLEAR</button></div></header>
+<div id="camera"><main id="visual" aria-label="Kinetic DAMN typography"></main><canvas id="fx" aria-hidden="true"></canvas></div>
+<section id="text-stage" aria-label="DAMN typography wall"><div id="stream"></div></section>
+<div class="dock-wrap"><nav class="dock" aria-label="Controls"><div class="seg"><button id="visual-btn" class="btn active">VISUAL</button><button id="text-btn" class="btn">TEXT</button></div><span class="sep"></span><button id="style" class="btn">STYLE: <strong>MIX</strong></button><button id="sfx" class="btn">SFX: OFF</button><span class="sep"></span><button id="copy" class="btn"><span class="cash">$</span> cargo add just-damn</button></nav></div>
 <script>
 'use strict';
-const visualStage=document.getElementById('visual-stage');
-const textStage=document.getElementById('text-stage');
-const modeBtn=document.getElementById('mode-btn');
-const styleBtn=document.getElementById('style-btn');
-const copyBtn=document.getElementById('copy-btn');
-const colors=['#fff','#ff4d4d','#ffb703','#00f5d4','#ff66c4','#a8ff3e','#70d6ff'];
-const styles=['mix','long-n','multi','classic'];
-const rand=(a,b)=>Math.floor(Math.random()*(b-a+1))+a;
-let mode='visual',styleIndex=0,lineCount=0;
-function buildDamn(){
- let choice=styles[styleIndex];
- if(choice==='mix'){const r=Math.random();choice=r<.2?'classic':r<.6?'long-n':'multi'}
+const $=id=>document.getElementById(id),camera=$('camera'),visual=$('visual'),canvas=$('fx'),ctx=canvas.getContext('2d'),stream=$('stream'),textStage=$('text-stage'),count=$('count');
+const styles=['mix','long-n','multi','classic'],labels=['MIX','LONG N','MULTI','CLASSIC'],reduced=matchMedia('(prefers-reduced-motion: reduce)');
+let mode='visual',styleIndex=0,total=0,sfx=false,audio=null,hold=null,shake=0,looping=false,w=innerWidth,h=innerHeight,dpr=1;
+const rings=[],sparks=[],rand=(a,b)=>a+Math.random()*(b-a),int=(a,b)=>Math.floor(rand(a,b+1));
+function resize(){w=innerWidth;h=innerHeight;dpr=Math.min(devicePixelRatio||1,2);canvas.width=Math.floor(w*dpr);canvas.height=Math.floor(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+function build(){
+ let kind=styles[styleIndex];if(kind==='mix'){const n=Math.random();kind=n<.22?'classic':n<.58?'long-n':'multi'}
  let word='damn';
- if(choice==='long-n')word='dam'+'n'.repeat(rand(2,14));
- if(choice==='multi'){
-  let d=rand(1,4),a=rand(1,8),m=rand(1,5),n=rand(1,12);
-  if(d===1&&a===1&&m===1&&n===1){a=4;n=6}
-  word='d'.repeat(d)+'a'.repeat(a)+'m'.repeat(m)+'n'.repeat(n);
- }
- const casing=Math.random();
- return casing<.45?word.toUpperCase():casing<.85?word:word[0].toUpperCase()+word.slice(1);
+ if(kind==='long-n')word='dam'+'n'.repeat(int(2,14));
+ if(kind==='multi'){let d=int(1,4),a=int(1,8),m=int(1,5),n=int(1,12);if(d===1&&a===1&&m===1&&n===1){a=4;n=6}word='d'.repeat(d)+'a'.repeat(a)+'m'.repeat(m)+'n'.repeat(n)}
+ const c=Math.random();return c<.62?word.toUpperCase():c<.88?word:word[0].toUpperCase()+word.slice(1);
 }
-function spawnVisual(x,y){
- const el=document.createElement('div');el.className='damn-hit';
- const word=buildDamn();el.textContent=word;
- el.style.left=(x??rand(6,94))+'%';el.style.top=(y??rand(8,92))+'%';
- el.style.fontSize=rand(16,word.length>12?92:150)+'px';
- el.style.color=colors[rand(0,colors.length-1)];
- el.style.setProperty('--rot',rand(-34,34)+'deg');
- visualStage.appendChild(el);
- while(visualStage.childElementCount>90)visualStage.firstElementChild.remove();
+function sound(power){
+ if(!sfx)return;
+ try{
+  if(!audio){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;audio=new C()}
+  if(audio.state==='suspended')audio.resume();
+  const t=audio.currentTime,osc=audio.createOscillator(),gain=audio.createGain();
+  osc.type='triangle';osc.frequency.setValueAtTime(130+power*60,t);osc.frequency.exponentialRampToValueAtTime(35,t+.14);
+  gain.gain.setValueAtTime(.001,t);gain.gain.linearRampToValueAtTime(.2*power,t+.006);gain.gain.exponentialRampToValueAtTime(.001,t+.16);
+  osc.connect(gain).connect(audio.destination);osc.start(t);osc.stop(t+.17);
+  const len=Math.floor(audio.sampleRate*.06),buf=audio.createBuffer(1,len,audio.sampleRate),data=buf.getChannelData(0);
+  for(let i=0;i<len;i++)data[i]=(Math.random()*2-1)*Math.exp(-i/(len*.3));
+  const noise=audio.createBufferSource(),filter=audio.createBiquadFilter(),ng=audio.createGain();noise.buffer=buf;filter.type='bandpass';filter.frequency.value=1200;ng.gain.setValueAtTime(.11*power,t);ng.gain.exponentialRampToValueAtTime(.001,t+.06);
+  noise.connect(filter).connect(ng).connect(audio.destination);noise.start(t);noise.stop(t+.065);
+ }catch{}
+}
+function impact(x,y,size,color){
+ if(reduced.matches)return;
+ const power=Math.max(.3,Math.min(1,size/145));rings.push({x,y,r:size*.2,max:size*1.6,alpha:.7,color});
+ for(let i=0;i<Math.floor(6+power*12);i++){const a=rand(0,Math.PI*2),v=rand(2,9)*power;sparks.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,alpha:1,color:i%5?'#f4f2ec':color})}
+ shake=Math.min(17,shake+power*9);if(!looping){looping=true;requestAnimationFrame(tick)}
+}
+function tick(){
+ ctx.clearRect(0,0,w,h);
+ for(let i=rings.length-1;i>=0;i--){const q=rings[i];q.r+=(q.max-q.r)*.16;q.alpha*=.86;if(q.alpha<.02){rings.splice(i,1);continue}ctx.globalAlpha=q.alpha;ctx.strokeStyle=q.color;ctx.lineWidth=2;ctx.beginPath();ctx.arc(q.x,q.y,q.r,0,Math.PI*2);ctx.stroke()}
+ for(let i=sparks.length-1;i>=0;i--){const q=sparks[i];q.x+=q.vx;q.y+=q.vy;q.vx*=.92;q.vy*=.92;q.alpha*=.88;if(q.alpha<.03){sparks.splice(i,1);continue}ctx.globalAlpha=q.alpha;ctx.strokeStyle=q.color;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.x-q.vx*1.6,q.y-q.vy*1.6);ctx.stroke()}
+ ctx.globalAlpha=1;
+ if(shake>.25){camera.style.transform='translate3d('+rand(-shake,shake)+'px,'+rand(-shake,shake)+'px,0)';shake*=.82}else{shake=0;camera.style.transform='translate3d(0,0,0)'}
+ if(rings.length||sparks.length||shake)requestAnimationFrame(tick);else looping=false;
+}
+function age(){const nodes=visual.children;for(let i=0;i<nodes.length;i++){const a=nodes.length-1-i;nodes[i].style.opacity=a===0?'1':a<4?String(.85-a*.1):a<12?'.34':'.14'}}
+function spawnVisual(x,y,manual){
+ const word=build();x=typeof x==='number'?x:rand(w*.12,w*.88);y=typeof y==='number'?y:rand(h*.15,h*.8);
+ const cap=Math.min(manual?210:175,Math.max(22,w*.8/Math.max(3.6,word.length*.55))),size=rand(Math.min(26,cap*.55),cap);
+ const el=document.createElement('div');el.className='hit';el.textContent=word;
+ if(Math.random()<.25&&word.length<11)el.classList.add('wide');if(Math.random()<.25)el.classList.add('italic');
+ const n=Math.random();let color='#f4f2ec';if(n<.43){}else if(n<.69){el.classList.add('red');color='#ff2e17'}else if(n<.84)el.classList.add('outline');else if(n<.93){el.classList.add('outline-red');color='#ff2e17'}else if(n<.98){el.classList.add('stamp-red');color='#ff2e17'}else{el.classList.add('stamp');color='#e5ff3d'}
+ el.style.left=x+'px';el.style.top=y+'px';el.style.fontSize=size+'px';el.style.setProperty('--rot',int(-18,18)+'deg');el.style.setProperty('--stroke',Math.max(1.2,size*.022)+'px');
+ visual.appendChild(el);while(visual.childElementCount>56)visual.firstElementChild.remove();age();impact(x,y,size,color);sound(Math.max(.35,Math.min(1,size/150)));
 }
 function spawnText(){
- const row=document.createElement('div');row.className='text-line';
- const index=document.createElement('span');index.textContent=String(++lineCount).padStart(4,'0');
- row.append(index,document.createTextNode(buildDamn()));textStage.appendChild(row);
- while(textStage.childElementCount>120)textStage.firstElementChild.remove();
- textStage.scrollTop=textStage.scrollHeight;
+ const word=build(),el=document.createElement('span'),n=Math.random();el.className='word '+(n<.35?'mono':n<.7?'':n<.9?'red':'tag');el.textContent=word;el.title='Click to copy';
+ el.addEventListener('click',async e=>{e.stopPropagation();try{await navigator.clipboard.writeText(word);el.textContent='COPIED';setTimeout(()=>el.textContent=word,600)}catch{}});
+ stream.appendChild(el);while(stream.childElementCount>160)stream.firstElementChild.remove();textStage.scrollTop=textStage.scrollHeight;sound(.45);
 }
-function spawn(x,y){
- if(mode==='text')return spawnText();
- if(typeof x==='number'&&typeof y==='number')spawnVisual(x/innerWidth*100,y/innerHeight*100);
- else spawnVisual();
-}
-modeBtn.addEventListener('click',()=>{
- mode=mode==='visual'?'text':'visual';document.body.classList.toggle('mode-text',mode==='text');
- modeBtn.querySelector('strong').textContent=mode;spawn();
-});
-styleBtn.addEventListener('click',()=>{
- styleIndex=(styleIndex+1)%styles.length;styleBtn.querySelector('strong').textContent=styles[styleIndex];spawn();
-});
-copyBtn.addEventListener('click',async()=>{
- try{await navigator.clipboard.writeText('cargo add just-damn');copyBtn.textContent='copied!'}
- catch{copyBtn.textContent='copy: cargo add just-damn'}
- setTimeout(()=>copyBtn.textContent='cargo add just-damn',1200);
-});
-window.addEventListener('pointerdown',e=>{if(!e.target.closest('.dock'))spawn(e.clientX,e.clientY)});
-window.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey||e.target.closest('.dock'))return;spawn()});
-spawn();
-const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-setInterval(()=>{if(!document.hidden)spawn()},reduced.matches?1200:380);
-</script>
-</body>
-</html>
+function spawn(x,y,manual=false){count.textContent=String(++total).padStart(4,'0');if(mode==='text')spawnText();else spawnVisual(x,y,manual)}
+function setMode(next){mode=next;document.body.classList.toggle('mode-text',mode==='text');$('visual-btn').classList.toggle('active',mode==='visual');$('text-btn').classList.toggle('active',mode==='text');spawn(undefined,undefined,true)}
+$('visual-btn').onclick=()=>setMode('visual');$('text-btn').onclick=()=>setMode('text');
+$('style').onclick=()=>{styleIndex=(styleIndex+1)%styles.length;$('style').querySelector('strong').textContent=labels[styleIndex];spawn(undefined,undefined,true)};
+$('sfx').onclick=()=>{sfx=!sfx;$('sfx').textContent='SFX: '+(sfx?'ON':'OFF');$('sfx').classList.toggle('sfx-on',sfx);if(sfx)sound(.8)};
+$('clear').onclick=()=>{visual.replaceChildren();stream.replaceChildren();rings.length=0;sparks.length=0;shake=0;total=0;count.textContent='0000'};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText('cargo add just-damn');$('copy').textContent='✓ COPIED';setTimeout(()=>$('copy').innerHTML='<span class="cash">$</span> cargo add just-damn',1200)}catch{}};
+function stopHold(){if(hold){clearInterval(hold);hold=null}}
+let pointer={x:w/2,y:h/2};
+addEventListener('pointerdown',e=>{if(e.target.closest('.dock-wrap,.hud,.word'))return;pointer={x:e.clientX,y:e.clientY};spawn(pointer.x,pointer.y,true);stopHold();hold=setInterval(()=>spawn(pointer.x+rand(-35,35),pointer.y+rand(-35,35),true),115)});
+addEventListener('pointermove',e=>{pointer={x:e.clientX,y:e.clientY}});addEventListener('pointerup',stopHold);addEventListener('pointercancel',stopHold);addEventListener('blur',stopHold);
+addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey||e.target.closest('button'))return;if(e.key==='Escape'){$('clear').click();return}spawn(undefined,undefined,true)});
+spawn(w*.5,h*.48,true);setInterval(()=>{if(!document.hidden)spawn()},reduced.matches?1600:680);
+</script></body></html>
