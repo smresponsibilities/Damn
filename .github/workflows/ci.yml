@@ -27,16 +27,16 @@ jobs:
           components: rustfmt, clippy
       - name: Check
         run: cargo check --all-targets
-      - name: Apply rustfmt to dedicated feature branch
-        if: github.event_name == 'pull_request' && github.head_ref == 'feat/native-storm-v0.2.0'
+      - name: Apply rustfmt to v0.2.1 corrective branch
+        if: github.event_name == 'pull_request' && github.head_ref == 'fix/native-overlay-visible-rendering'
         run: |
           cargo fmt --all
           if ! git diff --quiet; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add src
-            git commit -m "style: apply cargo fmt to v0.2.0 Rust sources"
-            git push origin HEAD:feat/native-storm-v0.2.0
+            git commit -m "style: apply cargo fmt to v0.2.1 Rust sources"
+            git push origin HEAD:fix/native-overlay-visible-rendering
           fi
       - name: Format
         run: cargo fmt --all -- --check
