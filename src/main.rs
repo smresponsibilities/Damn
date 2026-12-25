@@ -23,59 +23,71 @@ fn main() -> ExitCode {
             "--popup" | "-v" | "--visual" => mode = "popup",
             "-l" | "--loud" => config.loud = Some(true),
             "--lower" => config.loud = Some(false),
-            "--classic" => { config.variant = DamnVariant::Classic; explicit_variant = true; }
-            "--long-n" => { config.variant = DamnVariant::LongN; explicit_variant = true; }
-            "--multi" => { config.variant = DamnVariant::StretchLetters; explicit_variant = true; }
-            "--random" => { config.variant = DamnVariant::Random; explicit_variant = true; }
+            "--classic" => {
+                config.variant = DamnVariant::Classic;
+                explicit_variant = true;
+            }
+            "--long-n" => {
+                config.variant = DamnVariant::LongN;
+                explicit_variant = true;
+            }
+            "--multi" => {
+                config.variant = DamnVariant::StretchLetters;
+                explicit_variant = true;
+            }
+            "--random" => {
+                config.variant = DamnVariant::Random;
+                explicit_variant = true;
+            }
             "--opaque" => config.opaque = true,
             "--block-clicks" => config.click_through = false,
             "--no-esc" => config.esc_to_exit = false,
             "--duration" | "-d" => {
                 let value = args.next().and_then(|v| v.parse::<f64>().ok());
                 match value {
-                    Some(v) if v.is_finite() && (0.0..=86400.0).contains(&v) => config.duration = Duration::from_secs_f64(v),
+                    Some(v) if v.is_finite() && (0.0..=86400.0).contains(&v) => {
+                        config.duration = Duration::from_secs_f64(v)
+                    }
                     _ => return error("invalid --duration"),
                 }
             }
-            "--interval" | "-i" => {
-                match args.next().and_then(|v| v.parse::<u64>().ok()) {
-                    Some(v) if v >= 20 => config.interval = Duration::from_millis(v),
-                    _ => return error("invalid --interval"),
-                }
-            }
-            "--min-size" => {
-                match args.next().and_then(|v| v.parse::<u32>().ok()) {
-                    Some(v) if v >= 12 => config.min_font_size = v,
-                    _ => return error("invalid --min-size"),
-                }
-            }
-            "--max-size" => {
-                match args.next().and_then(|v| v.parse::<u32>().ok()) {
-                    Some(v) if v >= 12 => config.max_font_size = v,
-                    _ => return error("invalid --max-size"),
-                }
-            }
-            "--max-hits" => {
-                match args.next().and_then(|v| v.parse::<usize>().ok()) {
-                    Some(v) if v > 0 => config.max_hits = v,
-                    _ => return error("invalid --max-hits"),
-                }
-            }
-            "--count" | "-c" => {
-                match args.next().and_then(|v| v.parse::<usize>().ok()) {
-                    Some(v) if v > 0 => count = v,
-                    _ => return error("invalid --count"),
-                }
-            }
+            "--interval" | "-i" => match args.next().and_then(|v| v.parse::<u64>().ok()) {
+                Some(v) if v >= 20 => config.interval = Duration::from_millis(v),
+                _ => return error("invalid --interval"),
+            },
+            "--min-size" => match args.next().and_then(|v| v.parse::<u32>().ok()) {
+                Some(v) if v >= 12 => config.min_font_size = v,
+                _ => return error("invalid --min-size"),
+            },
+            "--max-size" => match args.next().and_then(|v| v.parse::<u32>().ok()) {
+                Some(v) if v >= 12 => config.max_font_size = v,
+                _ => return error("invalid --max-size"),
+            },
+            "--max-hits" => match args.next().and_then(|v| v.parse::<usize>().ok()) {
+                Some(v) if v > 0 => config.max_hits = v,
+                _ => return error("invalid --max-hits"),
+            },
+            "--count" | "-c" => match args.next().and_then(|v| v.parse::<usize>().ok()) {
+                Some(v) if v > 0 => count = v,
+                _ => return error("invalid --count"),
+            },
             _ => return error(&format!("unknown option: {arg}")),
         }
     }
     let result = if mode == "screen" {
         smash_screen_with(&config)
     } else {
-        let variant = if explicit_variant { config.variant } else { DamnVariant::Classic };
+        let variant = if explicit_variant {
+            config.variant
+        } else {
+            DamnVariant::Classic
+        };
         let loud = config.loud.unwrap_or(false);
-        let output_mode = if mode == "text" { DamnMode::Text } else { DamnMode::Visual };
+        let output_mode = if mode == "text" {
+            DamnMode::Text
+        } else {
+            DamnMode::Visual
+        };
         (0..count).try_for_each(|_| trigger_damn(output_mode, variant, loud).map(|_| ()))
     };
     match result {

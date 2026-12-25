@@ -33,7 +33,9 @@ impl Default for OverlayConfig {
     }
 }
 pub fn run_overlay(config: &OverlayConfig) -> io::Result<()> {
-    if config.duration.is_zero() { return Ok(()); }
+    if config.duration.is_zero() {
+        return Ok(());
+    }
     imp::run(config)
 }
 #[cfg(target_os = "windows")]
@@ -41,53 +43,140 @@ mod imp {
     use super::*;
     use std::ptr::null;
     use std::time::Instant;
-    #[link(name="user32")]
+    #[link(name = "user32")]
     extern "system" {
-        fn GetSystemMetrics(index:i32)->i32;
-        fn CreateWindowExW(ex:u32,class:*const u16,title:*const u16,style:u32,x:i32,y:i32,w:i32,h:i32,parent:isize,menu:isize,instance:isize,param:*const u8)->isize;
-        fn RegisterClassW(class:*const WndClass)->u16;
-        fn DefWindowProcW(hwnd:isize,msg:u32,w:usize,l:isize)->isize;
-        fn DestroyWindow(hwnd:isize)->i32;
-        fn ShowWindow(hwnd:isize,cmd:i32)->i32;
-        fn SetLayeredWindowAttributes(hwnd:isize,key:u32,alpha:u8,flags:u32)->i32;
-        fn GetAsyncKeyState(key:i32)->i16;
-        fn PeekMessageW(msg:*mut Msg,hwnd:isize,min:u32,max:u32,remove:u32)->i32;
-        fn TranslateMessage(msg:*const Msg)->i32;
-        fn DispatchMessageW(msg:*const Msg)->isize;
+        fn GetSystemMetrics(index: i32) -> i32;
+        fn CreateWindowExW(
+            ex: u32,
+            class: *const u16,
+            title: *const u16,
+            style: u32,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            parent: isize,
+            menu: isize,
+            instance: isize,
+            param: *const u8,
+        ) -> isize;
+        fn RegisterClassW(class: *const WndClass) -> u16;
+        fn DefWindowProcW(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
+        fn DestroyWindow(hwnd: isize) -> i32;
+        fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+        fn SetLayeredWindowAttributes(hwnd: isize, key: u32, alpha: u8, flags: u32) -> i32;
+        fn GetAsyncKeyState(key: i32) -> i16;
+        fn PeekMessageW(msg: *mut Msg, hwnd: isize, min: u32, max: u32, remove: u32) -> i32;
+        fn TranslateMessage(msg: *const Msg) -> i32;
+        fn DispatchMessageW(msg: *const Msg) -> isize;
     }
-    #[link(name="kernel32")]
-    extern "system" { fn GetModuleHandleW(name:*const u16)->isize; }
-    #[repr(C)] struct WndClass { style:u32,proc:unsafe extern "system" fn(isize,u32,usize,isize)->isize,extra:i32,window_extra:i32,instance:isize,icon:isize,cursor:isize,brush:isize,menu:*const u16,name:*const u16 }
-    #[repr(C)] struct Msg { hwnd:isize,message:u32,w:usize,l:isize,time:u32,x:i32,y:i32 }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> isize;
+    }
+    #[repr(C)]
+    struct WndClass {
+        style: u32,
+        proc: unsafe extern "system" fn(isize, u32, usize, isize) -> isize,
+        extra: i32,
+        window_extra: i32,
+        instance: isize,
+        icon: isize,
+        cursor: isize,
+        brush: isize,
+        menu: *const u16,
+        name: *const u16,
+    }
+    #[repr(C)]
+    struct Msg {
+        hwnd: isize,
+        message: u32,
+        w: usize,
+        l: isize,
+        time: u32,
+        x: i32,
+        y: i32,
+    }
     static ESC_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    unsafe extern "system" fn proc(hwnd:isize,msg:u32,w:usize,l:isize)->isize {
-        if msg==0x0100 && w==27 { ESC_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed); DestroyWindow(hwnd); return 0; }
-        DefWindowProcW(hwnd,msg,w,l)
+    unsafe extern "system" fn proc(hwnd: isize, msg: u32, w: usize, l: isize) -> isize {
+        if msg == 0x0100 && w == 27 {
+            ESC_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        DefWindowProcW(hwnd, msg, w, l)
     }
-    fn wide(s:&str)->Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
-    pub fn run(c:&OverlayConfig)->io::Result<()> {
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+    pub fn run(c: &OverlayConfig) -> io::Result<()> {
         unsafe {
-            let instance=GetModuleHandleW(null());
-            let name=wide("JustDamnOverlayWindow");
-            let title=wide("just-damn");
-            let class=WndClass {style:0,proc,extra:0,window_extra:0,instance,icon:0,cursor:0,brush:0,menu:null(),name:name.as_ptr()};
-            if RegisterClassW(&class)==0 {return Err(io::Error::last_os_error());}
-            let mut ex=0x00080008|0x00000080;
-            if c.click_through {ex|=0x00000020|0x08000000;}
-            let hwnd=CreateWindowExW(ex,name.as_ptr(),title.as_ptr(),0x80000000u32,0,0,GetSystemMetrics(0),GetSystemMetrics(1),0,0,instance,null());
-            if hwnd==0 {return Err(io::Error::last_os_error());}
-            if c.opaque {SetLayeredWindowAttributes(hwnd,0,255,2);} else {SetLayeredWindowAttributes(hwnd,0x010101,0,1);}
-            if c.esc_to_exit {GetAsyncKeyState(27);}
-            ShowWindow(hwnd,if c.click_through {4} else {5});
+            let instance = GetModuleHandleW(null());
+            let name = wide("JustDamnOverlayWindow");
+            let title = wide("just-damn");
+            let class = WndClass {
+                style: 0,
+                proc,
+                extra: 0,
+                window_extra: 0,
+                instance,
+                icon: 0,
+                cursor: 0,
+                brush: 0,
+                menu: null(),
+                name: name.as_ptr(),
+            };
+            if RegisterClassW(&class) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut ex = 0x00080008 | 0x00000080;
+            if c.click_through {
+                ex |= 0x00000020 | 0x08000000;
+            }
+            let hwnd = CreateWindowExW(
+                ex,
+                name.as_ptr(),
+                title.as_ptr(),
+                0x80000000u32,
+                0,
+                0,
+                GetSystemMetrics(0),
+                GetSystemMetrics(1),
+                0,
+                0,
+                instance,
+                null(),
+            );
+            if hwnd == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if c.opaque {
+                SetLayeredWindowAttributes(hwnd, 0, 255, 2);
+            } else {
+                SetLayeredWindowAttributes(hwnd, 0x010101, 0, 1);
+            }
+            if c.esc_to_exit {
+                GetAsyncKeyState(27);
+            }
+            ShowWindow(hwnd, if c.click_through { 4 } else { 5 });
             ESC_REQUESTED.store(false, std::sync::atomic::Ordering::Relaxed);
-            let start=Instant::now();
-            let mut msg:Msg=std::mem::zeroed();
-            while start.elapsed()<c.duration && !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) {
-                while PeekMessageW(&mut msg,0,0,0,1)!=0 {TranslateMessage(&msg);DispatchMessageW(&msg);}
-                if c.esc_to_exit && GetAsyncKeyState(27)<0 {break;}
+            let start = Instant::now();
+            let mut msg: Msg = std::mem::zeroed();
+            while start.elapsed() < c.duration
+                && !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if c.esc_to_exit && GetAsyncKeyState(27) < 0 {
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(33));
             }
-            if !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) { DestroyWindow(hwnd); }
+            if !ESC_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) {
+                DestroyWindow(hwnd);
+            }
         }
         Ok(())
     }
@@ -333,7 +422,10 @@ else:
             .env("JD_MAX_SIZE", config.max_font_size.to_string())
             .env("JD_MAX_HITS", config.max_hits.to_string())
             .env("JD_OPAQUE", if config.opaque { "1" } else { "0" })
-            .env("JD_CLICK_THROUGH", if config.click_through { "1" } else { "0" })
+            .env(
+                "JD_CLICK_THROUGH",
+                if config.click_through { "1" } else { "0" },
+            )
             .env("JD_ESC_EXIT", if config.esc_to_exit { "1" } else { "0" })
             .stdin(Stdio::piped())
             .spawn()?;
@@ -341,15 +433,21 @@ else:
             let _ = stdin.write_all(words.as_bytes());
         }
         let status = child.wait()?;
-        if status.success() { Ok(()) } else { Err(io::Error::other(format!("Linux overlay exited with {status}"))) }
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!(
+                "Linux overlay exited with {status}"
+            )))
+        }
     }
 }
-#[cfg(target_os="macos")]
+#[cfg(target_os = "macos")]
 mod imp {
     use super::*;
     use std::process::Command;
-    pub fn run(c:&OverlayConfig)->io::Result<()> {
-        let script=r#"ObjC.import("AppKit");
+    pub fn run(c: &OverlayConfig) -> io::Result<()> {
+        let script = r#"ObjC.import("AppKit");
 function run(argv) {
  var app=$.NSApplication.sharedApplication;
  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
@@ -374,12 +472,28 @@ function run(argv) {
  }
  for(var j=0;j<wins.length;j++)wins[j].orderOut(null);
 }"#;
-        let status=Command::new("osascript").args(["-l","JavaScript","-e",script,"--",&c.duration.as_millis().to_string(),if c.click_through {"1"}else{"0"}]).status()?;
-        if status.success(){Ok(())}else{Err(io::Error::other(format!("osascript exited with {status}")))}
+        let status = Command::new("osascript")
+            .args([
+                "-l",
+                "JavaScript",
+                "-e",
+                script,
+                "--",
+                &c.duration.as_millis().to_string(),
+                if c.click_through { "1" } else { "0" },
+            ])
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("osascript exited with {status}")))
+        }
     }
 }
-#[cfg(not(any(unix,target_os="windows")))]
+#[cfg(not(any(unix, target_os = "windows")))]
 mod imp {
     use super::*;
-    pub fn run(_: &OverlayConfig)->io::Result<()> {Err(io::Error::other("unsupported platform"))}
+    pub fn run(_: &OverlayConfig) -> io::Result<()> {
+        Err(io::Error::other("unsupported platform"))
+    }
 }
