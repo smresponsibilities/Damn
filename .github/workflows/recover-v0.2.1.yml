@@ -1,0 +1,61 @@
+name: Recover v0.2.1 publication
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: recover-v0.2.1-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: crates-io
+    steps:
+      - name: Checkout immutable release tag
+        uses: actions/checkout@v4
+        with:
+          ref: v0.2.1
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Verify tag and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git describe --tags --exact-match HEAD)" = "v0.2.1"
+          test "$(awk -F'"' '/^version =/{print $2; exit}' Cargo.toml)" = "0.2.1"
+          cargo fmt --all -- --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+          cargo publish --dry-run
+      - name: Publish crate if absent
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          code="$(curl --retry 3 -sS -o /dev/null -w '%{http_code}' -A 'just-damn-release-ci (https://github.com/smresponsibilities/Damn)' https://crates.io/api/v1/crates/just-damn/0.2.1)"
+          case "$code" in
+            200) echo "just-damn 0.2.1 already published" ;;
+            404)
+              test -n "$CARGO_REGISTRY_TOKEN" || { echo "Missing CARGO_REGISTRY_TOKEN" >&2; exit 1; }
+              cargo publish
+              ;;
+            *) echo "Unexpected crates.io status: $code" >&2; exit 1 ;;
+          esac
+      - name: Ensure GitHub release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view v0.2.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub release already exists; leaving assets unchanged"
+          else
+            gh release create v0.2.1 --repo "$GITHUB_REPOSITORY" --verify-tag --title v0.2.1 --generate-notes
+          fi
