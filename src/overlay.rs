@@ -90,79 +90,256 @@ mod imp {
         Ok(())
     }
 }
-#[cfg(all(unix,not(target_os="macos")))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod imp {
     use super::*;
     use std::env;
-    use std::process::Command;
-    pub fn run(c:&OverlayConfig)->io::Result<()> {
+    use std::io::{self, Write};
+    use std::process::{Command, Stdio};
+
+    const LINUX_OVERLAY_PY: &str = r#"
+import ctypes, math, os, random, signal, sys, time
+words = [line.strip() for line in sys.stdin if line.strip()] or ["DAMN"]
+duration_ms = int(os.environ.get("JD_DURATION_MS", "10000"))
+interval_ms = max(30, int(os.environ.get("JD_INTERVAL_MS", "300")))
+min_size = max(12, int(os.environ.get("JD_MIN_SIZE", "32")))
+max_size = max(min_size, int(os.environ.get("JD_MAX_SIZE", "170")))
+max_hits = max(1, int(os.environ.get("JD_MAX_HITS", "48")))
+opaque = os.environ.get("JD_OPAQUE", "0") == "1"
+click_through = os.environ.get("JD_CLICK_THROUGH", "1") == "1"
+esc_exit = os.environ.get("JD_ESC_EXIT", "1") == "1"
+if duration_ms <= 0:
+    sys.exit(0)
+
+class X11EscPoller:
+    def __init__(self):
+        self.lib = None
+        self.dpy = None
+        self.keycode = 0
+        self.buf = (ctypes.c_ubyte * 32)()
+        if not esc_exit:
+            return
+        try:
+            lib = ctypes.cdll.LoadLibrary("libX11.so.6")
+            lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            lib.XOpenDisplay.restype = ctypes.c_void_p
+            lib.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            lib.XKeysymToKeycode.restype = ctypes.c_ubyte
+            lib.XQueryKeymap.argtypes = [ctypes.c_void_p, ctypes.c_ubyte * 32]
+            lib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+            dpy = lib.XOpenDisplay(None)
+            if dpy:
+                kc = lib.XKeysymToKeycode(dpy, 0xFF1B)
+                if kc:
+                    self.lib, self.dpy, self.keycode = lib, dpy, int(kc)
+                else:
+                    lib.XCloseDisplay(dpy)
+        except OSError:
+            pass
+
+    def is_pressed(self):
+        if not self.dpy:
+            return False
+        self.lib.XQueryKeymap(self.dpy, self.buf)
+        return bool(self.buf[self.keycode >> 3] & (1 << (self.keycode & 7)))
+
+    def close(self):
+        if self.dpy:
+            self.lib.XCloseDisplay(self.dpy)
+            self.dpy = None
+
+def load_gtk():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_foreign("cairo")
+    from gi.repository import Gtk, Gdk, GLib
+    import cairo
+    return Gtk, Gdk, GLib, cairo
+
+def run_gtk(Gtk, Gdk, GLib, cairo):
+    signal.signal(signal.SIGINT, lambda *_: Gtk.main_quit())
+    signal.signal(signal.SIGTERM, lambda *_: Gtk.main_quit())
+    win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+    win.set_decorated(False)
+    win.set_keep_above(True)
+    win.set_skip_taskbar_hint(True)
+    win.set_skip_pager_hint(True)
+    win.set_app_paintable(True)
+    if click_through:
+        win.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        win.set_accept_focus(False)
+        win.set_focus_on_map(False)
+    screen = win.get_screen()
+    visual = screen.get_rgba_visual()
+    if visual and screen.is_composited():
+        win.set_visual(visual)
+    elif not opaque:
+        sys.stderr.write("just-damn: display not composited; backdrop may be opaque\n")
+    area = Gtk.DrawingArea()
+    win.add(area)
+    poller = X11EscPoller()
+    hits = []
+    start = time.monotonic()
+    last_spawn = [0.0]
+    index = [0]
+
+    def apply_click_through(*_):
+        if click_through:
+            region = cairo.Region()
+            win.input_shape_combine_region(region)
+            gdk_win = win.get_window()
+            if gdk_win is not None:
+                gdk_win.input_shape_combine_region(region, 0, 0)
+                if hasattr(gdk_win, "set_pass_through"):
+                    gdk_win.set_pass_through(True)
+
+    def on_draw(_widget, cr):
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0.035, 0.035, 0.043, 1.0 if opaque else 0.0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        now = time.monotonic()
+        for word, x, y, size, angle, born in hits:
+            age = now - born
+            if age < 0.34:
+                t = age / 0.34
+                r = size * (0.28 + t * 1.15)
+                cr.set_source_rgba(1.0, 0.18, 0.09, 0.85 * (1.0 - t))
+                cr.set_line_width(max(1.5, 4.0 * (1.0 - t)))
+                cr.arc(x, y, r, 0, math.tau)
+                cr.stroke()
+            cr.save()
+            cr.translate(x, y)
+            cr.rotate(angle)
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(size)
+            ext = cr.text_extents(word)
+            cr.set_source_rgba(1.0, 0.18, 0.09, 0.98)
+            cr.move_to(-ext.width / 2 - ext.x_bearing, -ext.height / 2 - ext.y_bearing)
+            cr.show_text(word)
+            cr.restore()
+        return False
+
+    def tick():
+        now = time.monotonic()
+        if (now - start) * 1000 >= duration_ms or (esc_exit and poller.is_pressed()):
+            Gtk.main_quit()
+            return False
+        alloc = area.get_allocation()
+        if alloc.width > 0 and (not hits or (now - last_spawn[0]) * 1000 >= interval_ms):
+            word = words[index[0] % len(words)]
+            index[0] += 1
+            cap = int(max(320, alloc.width) * 0.82 / max(3.6, len(word) * 0.48))
+            size = random.randint(min_size, max(min_size, min(max_size, cap)))
+            x = random.randint(0, max(1, alloc.width))
+            y = random.randint(0, max(1, alloc.height))
+            hits.append((word, x, y, size, math.radians(random.randint(-18, 18)), now))
+            del hits[:-max_hits]
+            last_spawn[0] = now
+        area.queue_draw()
+        return True
+
+    area.connect("draw", on_draw)
+    win.connect("realize", apply_click_through)
+    win.connect("map-event", lambda *_: (apply_click_through(), False)[1])
+    win.connect("key-press-event", lambda _w, ev: Gtk.main_quit() if esc_exit and ev.keyval == Gdk.KEY_Escape else None)
+    win.connect("destroy", Gtk.main_quit)
+    width, height = screen.get_width(), screen.get_height()
+    if width > 0 and height > 0:
+        win.set_default_size(width, height)
+        win.resize(width, height)
+        win.move(0, 0)
+    else:
+        win.fullscreen()
+    win.show_all()
+    apply_click_through()
+    GLib.timeout_add(33, tick)
+    try:
+        Gtk.main()
+    finally:
+        poller.close()
+
+def run_tk():
+    import tkinter as tk
+    sys.stderr.write("just-damn: GTK3 unavailable; Tk fallback blocks clicks and lacks per-pixel transparency\n")
+    root = tk.Tk()
+    root.attributes("-fullscreen", True)
+    root.attributes("-topmost", True)
+    root.configure(bg="#09090b")
+    if not opaque:
+        try:
+            root.attributes("-alpha", 0.88)
+        except tk.TclError:
+            pass
+    canvas = tk.Canvas(root, bg="#09090b", highlightthickness=0)
+    canvas.pack(fill="both", expand=True)
+    items = []
+    index = [0]
+    def spawn():
+        word = words[index[0] % len(words)]
+        index[0] += 1
+        w, h = root.winfo_screenwidth(), root.winfo_screenheight()
+        size = random.randint(min_size, max(min_size, min(max_size, int(w * 0.82 / max(3.6, len(word) * 0.55)))))
+        item = canvas.create_text(random.randint(0, w), random.randint(0, h), text=word, fill="#ff2e17", font=("Sans", size, "bold"))
+        items.append(item)
+        if len(items) > max_hits:
+            canvas.delete(items.pop(0))
+        root.after(interval_ms, spawn)
+    if esc_exit:
+        root.bind("<Escape>", lambda _ev: root.destroy())
+    signal.signal(signal.SIGINT, lambda *_: root.destroy())
+    signal.signal(signal.SIGTERM, lambda *_: root.destroy())
+    root.after(10, spawn)
+    root.after(duration_ms, root.destroy)
+    root.mainloop()
+
+gtk_mods = None
+gtk_init_err = None
+try:
+    gtk_mods = load_gtk()
+except (ImportError, ValueError) as err:
+    gtk_init_err = err
+if gtk_mods is not None:
+    run_gtk(*gtk_mods)
+elif click_through:
+    sys.stderr.write(
+        f"just-damn: GTK3/Cairo overlay dependencies unavailable ({gtk_init_err}). "
+        "Click-through overlays on Linux require python3-gi, python3-gi-cairo, and gir1.2-gtk-3.0 "
+        "(Tkinter cannot provide click-through). Install those packages or rerun with --block-clicks.\n"
+    )
+    sys.exit(1)
+else:
+    run_tk()
+"#;
+
+    pub fn run(config: &OverlayConfig) -> io::Result<()> {
+        if config.duration.is_zero() {
+            return Ok(());
+        }
         if env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
             return Err(io::Error::other("no graphical display found; use --text"));
         }
-        let script=r#"
-import os,sys,time,random
-try:
- import gi
- gi.require_version("Gtk","3.0")
- from gi.repository import Gtk,GLib
- gi.require_foreign("cairo")
- import cairo
-except (ImportError,ValueError) as e:
- sys.stderr.write("GTK3 unavailable: %s; install python3-gi and gir1.2-gtk-3.0\n"%e)
- sys.exit(1)
-w=Gtk.Window()
-w.set_decorated(False)
-w.set_keep_above(True)
-w.set_app_paintable(True)
-w.set_default_size(w.get_screen().get_width(),w.get_screen().get_height())
-w.move(0,0)
-if os.environ.get("JD_CLICK")=="1":
- w.set_type_hint(__import__("gi").repository.Gdk.WindowTypeHint.NOTIFICATION)
- w.set_accept_focus(False)
- w.set_focus_on_map(False)
-def shape(*args):
- if os.environ.get("JD_CLICK")=="1":
-  w.input_shape_combine_region(cairo.Region())
-  if w.get_window(): w.get_window().set_pass_through(True)
-w.connect("realize",shape)
-w.connect("map-event",lambda *a:(shape(),False)[1])
-w.connect("destroy",Gtk.main_quit)
-area=Gtk.DrawingArea()
-w.add(area)
-start=time.monotonic()
-hits=[]
-def draw(widget,cr):
- cr.set_operator(cairo.OPERATOR_SOURCE)
- cr.set_source_rgba(0.035,0.035,0.043,1 if os.environ.get("JD_OPAQUE")=="1" else 0)
- cr.paint()
- cr.set_operator(cairo.OPERATOR_OVER)
- for x,y,size,word in hits:
-  cr.set_source_rgb(1,0.18,0.09)
-  cr.select_font_face("Sans",0,1)
-  cr.set_font_size(size)
-  cr.move_to(x,y)
-  cr.show_text(word)
- return False
-area.connect("draw",draw)
-def tick():
- if time.monotonic()-start>=float(os.environ["JD_DURATION"]): Gtk.main_quit();return False
- alloc=area.get_allocation()
- hits.append((random.randint(0,max(1,alloc.width)),random.randint(0,max(1,alloc.height)),random.randint(32,100),"DAMN"))
- del hits[:-int(os.environ["JD_HITS"])]
- area.queue_draw()
- return True
-w.show_all()
-shape()
-GLib.timeout_add(int(os.environ["JD_INTERVAL"]),tick)
-Gtk.main()
-"#;
-        let status=Command::new("python3").args(["-c",script])
-            .env("JD_DURATION",c.duration.as_secs_f64().to_string())
-            .env("JD_INTERVAL",c.interval.as_millis().max(30).to_string())
-            .env("JD_HITS",c.max_hits.max(1).to_string())
-            .env("JD_CLICK",if c.click_through {"1"} else {"0"})
-            .env("JD_OPAQUE",if c.opaque {"1"} else {"0"}).status()?;
-        if status.success(){Ok(())}else{Err(io::Error::other(format!("GTK overlay exited with {status}")))}
+        let words: String = (0..config.max_hits.max(1))
+            .map(|_| crate::damn_variant(config.variant, config.loud.unwrap_or(true)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut child = Command::new("python3")
+            .args(["-c", LINUX_OVERLAY_PY])
+            .env("JD_DURATION_MS", config.duration.as_millis().to_string())
+            .env("JD_INTERVAL_MS", config.interval.as_millis().to_string())
+            .env("JD_MIN_SIZE", config.min_font_size.to_string())
+            .env("JD_MAX_SIZE", config.max_font_size.to_string())
+            .env("JD_MAX_HITS", config.max_hits.to_string())
+            .env("JD_OPAQUE", if config.opaque { "1" } else { "0" })
+            .env("JD_CLICK_THROUGH", if config.click_through { "1" } else { "0" })
+            .env("JD_ESC_EXIT", if config.esc_to_exit { "1" } else { "0" })
+            .stdin(Stdio::piped())
+            .spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(words.as_bytes());
+        }
+        let status = child.wait()?;
+        if status.success() { Ok(()) } else { Err(io::Error::other(format!("Linux overlay exited with {status}"))) }
     }
 }
 #[cfg(target_os="macos")]
