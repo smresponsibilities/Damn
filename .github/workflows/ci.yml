@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -20,11 +20,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - name: Check
         run: cargo check --all-targets
+      - name: Apply rustfmt to dedicated feature branch
+        if: github.event_name == 'pull_request' && github.head_ref == 'feat/native-storm-v0.2.0'
+        run: |
+          cargo fmt --all
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add src
+            git commit -m "style: apply cargo fmt to v0.2.0 Rust sources"
+            git push origin HEAD:feat/native-storm-v0.2.0
+          fi
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
