@@ -272,7 +272,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Add-Type -ReferencedAssemblies System.Drawing @"
+          Add-Type -AssemblyName System.Drawing.Common
+          Add-Type -ReferencedAssemblies @([System.Drawing.Bitmap].Assembly.Location) @"
           using System;
           using System.Drawing;
           using System.Drawing.Imaging;
