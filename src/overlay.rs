@@ -63,6 +63,7 @@ mod imp {
         fn RegisterClassW(class: *const WndClass) -> u16;
         fn DefWindowProcW(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
         fn DestroyWindow(hwnd: isize) -> i32;
+        fn PostQuitMessage(code: i32);
         fn InvalidateRect(hwnd: isize, rect: *const Rect, erase: i32) -> i32;
         fn UpdateWindow(hwnd: isize) -> i32;
         fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
@@ -173,6 +174,7 @@ mod imp {
                 0
             }
             0x0010 => { DestroyWindow(hwnd); 0 }
+            0x0002 => { PostQuitMessage(0); 0 }
             0x0100 if w == 27 => { DestroyWindow(hwnd); 0 }
             _ => DefWindowProcW(hwnd, msg, w, l),
         }
@@ -203,7 +205,7 @@ mod imp {
             let mut msg: Msg = std::mem::zeroed();
             while start.elapsed() < c.duration {
                 while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
-                    if msg.message == 0x0002 { return Ok(()); }
+                    if msg.message == 0x0012 { return Ok(()); }
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
