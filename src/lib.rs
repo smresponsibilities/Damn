@@ -157,7 +157,9 @@ pub fn throw_damn_ui_message(message: &str) -> io::Result<()> {
         if status.success() {
             Ok(())
         } else {
-            Err(io::Error::other(format!("notify-send exited with {status}")))
+            Err(io::Error::other(format!(
+                "notify-send exited with {status}"
+            )))
         }
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
