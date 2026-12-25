@@ -1,34 +1,29 @@
-# damn
+# just-damn
 
-**Blazingly fast. Memory-safe. Zero dependencies. Just damn.**
+Zero dependencies. Just damn. And optionally a native DAMN popup.
 
 ```sh
-cargo add damn
+cargo add just-damn
 ```
 
-> The install command works after the crate is published to crates.io. Until then, use a Git dependency.
+**Note:** The crates.io installation command works only after this package is published. Until then:
 
 ```toml
-damn = { git = "https://github.com/smresponsibilities/Damn" }
+just-damn = { git = "https://github.com/smresponsibilities/Damn" }
 ```
 
 ```rust
-assert_eq!(damn::damn(), "damn");
-assert_eq!(damn::loud_damn(), "DAMN");
-assert_eq!(damn::damn!(literally anything), "damn");
-damn::say_damn();
+assert_eq!(just_damn::damn(), "damn");
+assert_eq!(just_damn::loud_damn(), "DAMN");
+assert_eq!(just_damn::damn!(anything at all), "damn");
+just_damn::say_damn();
+just_damn::throw_damn_ui(); // launches a native dialog/notification if supported
 ```
 
-## Website
+`try_throw_damn_ui()` returns `std::io::Result<()>` to report launch failures. On Linux, install `zenity` or `xmessage`; `notify-send` is a non-modal fallback. Launching does not guarantee a graphical session is available.
 
-[Smash some DAMNs](https://smresponsibilities.github.io/Damn/).
+[Endless DAMNs website](https://smresponsibilities.github.io/Damn/).
 
-## Development
+Run `cargo test`, `cargo fmt --all -- --check`, and `cargo clippy --all-targets -- -D warnings` before publishing.
 
-```sh
-cargo test
-cargo test --doc
-cargo clippy --all-targets -- -D warnings
-```
-
-MIT licensed. No dependencies. No promises beyond damn.
+MIT licensed.
