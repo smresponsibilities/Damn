@@ -148,3 +148,19 @@ jobs:
             git commit -m "docs: capture actual website screenshot [skip ci]"
             git push origin HEAD:main
           fi
+
+  acceptance-gate:
+    if: always()
+    needs: [published-package, public-endpoints, screenshots]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every acceptance job to succeed
+        env:
+          PACKAGE: ${{ needs.published-package.result }}
+          ENDPOINTS: ${{ needs.public-endpoints.result }}
+          SCREENSHOTS: ${{ needs.screenshots.result }}
+        run: |
+          echo "published-package=$PACKAGE public-endpoints=$ENDPOINTS screenshots=$SCREENSHOTS"
+          test "$PACKAGE" = success
+          test "$ENDPOINTS" = success
+          test "$SCREENSHOTS" = success
