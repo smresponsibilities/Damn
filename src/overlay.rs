@@ -226,7 +226,7 @@ mod imp {
 import ctypes, math, os, random, signal, sys, time
 words = [line.strip() for line in sys.stdin if line.strip()] or ["DAMN"]
 duration_ms = int(os.environ.get("JD_DURATION_MS", "10000"))
-interval_ms = max(30, int(os.environ.get("JD_INTERVAL_MS", "300")))
+interval_ms = max(20, int(os.environ.get("JD_INTERVAL_MS", "300")))
 min_size = max(12, int(os.environ.get("JD_MIN_SIZE", "32")))
 max_size = max(min_size, int(os.environ.get("JD_MAX_SIZE", "170")))
 max_hits = max(1, int(os.environ.get("JD_MAX_HITS", "48")))
@@ -444,17 +444,17 @@ else:
         if env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
             return Err(io::Error::other("no graphical display found; use --text"));
         }
-        let words: String = (0..config.max_hits.max(1))
+        let words: String = (0..config.max_hits.max(32).min(600))
             .map(|_| crate::damn_variant(config.variant, config.loud.unwrap_or(true)))
             .collect::<Vec<_>>()
             .join("\n");
         let mut child = Command::new("python3")
             .args(["-c", LINUX_OVERLAY_PY])
             .env("JD_DURATION_MS", config.duration.as_millis().to_string())
-            .env("JD_INTERVAL_MS", config.interval.as_millis().to_string())
-            .env("JD_MIN_SIZE", config.min_font_size.to_string())
-            .env("JD_MAX_SIZE", config.max_font_size.to_string())
-            .env("JD_MAX_HITS", config.max_hits.to_string())
+            .env("JD_INTERVAL_MS", config.interval.max(Duration::from_millis(20)).as_millis().to_string())
+            .env("JD_MIN_SIZE", config.min_font_size.min(config.max_font_size).max(12).to_string())
+            .env("JD_MAX_SIZE", config.min_font_size.max(config.max_font_size).max(12).to_string())
+            .env("JD_MAX_HITS", config.max_hits.max(1).to_string())
             .env("JD_OPAQUE", if config.opaque { "1" } else { "0" })
             .env(
                 "JD_CLICK_THROUGH",
