@@ -20,7 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -31,7 +30,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Package contents
-        run: cargo package --list --allow-dirty
+        run: cargo package --list
       - name: Publish dry-run
         run: cargo publish --dry-run
 
@@ -382,7 +381,7 @@ jobs:
           node-version: "22"
       - name: Browser screenshot and interaction checks
         run: |
-          mkdir -p "$RUNNER_TEMP/pw" "$RUNNER_TEMP/screenshots"
+          mkdir -p "$RUNNER_TEMP/pw" "$RUNNER_TEMP/screenshots" "$RUNNER_TEMP/og-preview"
           cd "$RUNNER_TEMP/pw"
           npm init -y >/dev/null
           npm install --no-save playwright >/dev/null
@@ -427,6 +426,27 @@ jobs:
             if (errors.length || overflow || !visual.length || !words.length) throw Error(JSON.stringify({ errors, overflow }));
             await context.close();
           }
+          const ogContext = await browser.newContext({ viewport: { width: 1200, height: 630 }, reducedMotion: 'reduce' });
+          const ogPage = await ogContext.newPage();
+          await ogPage.goto('http://127.0.0.1:4173/', { waitUntil: 'domcontentloaded' });
+          await ogPage.locator('#visual .hit').first().waitFor();
+          const meta = await ogPage.evaluate(() => ({
+            title: document.querySelector('meta[property="og:title"]')?.content,
+            description: document.querySelector('meta[property="og:description"]')?.content,
+            image: document.querySelector('meta[property="og:image"]')?.content,
+            card: document.querySelector('meta[name="twitter:card"]')?.content,
+          }));
+          if (!meta.title || !meta.description || meta.card !== 'summary_large_image' ||
+              meta.image !== 'https://smresponsibilities.github.io/Damn/og-preview.png') {
+            throw Error('Invalid social metadata: ' + JSON.stringify(meta));
+          }
+          for (const [x, y] of [[300,220],[900,200],[600,320],[360,430],[840,420],[610,260]]) {
+            await ogPage.mouse.click(x, y);
+            await ogPage.waitForTimeout(90);
+          }
+          await ogPage.waitForTimeout(350);
+          await ogPage.screenshot({ path: process.env.RUNNER_TEMP + '/og-preview/og-preview.png' });
+          await ogContext.close();
           await browser.close();
           JS
           node verify.mjs
@@ -437,6 +457,24 @@ jobs:
           path: ${{ runner.temp }}/screenshots/*.png
           if-no-files-found: warn
 
+      - name: Verify OG preview dimensions and file size
+        run: |
+          python3 - <<'PY'
+          import os, struct
+          p = os.environ["RUNNER_TEMP"] + "/og-preview/og-preview.png"
+          data = open(p, "rb").read(24)
+          assert data[:8] == b"\\x89PNG\\r\\n\\x1a\\n", "not a PNG"
+          assert struct.unpack(">II", data[16:24]) == (1200, 630), "incorrect PNG dimensions"
+          assert os.path.getsize(p) > 5000, "preview is too small"
+          print("OG preview bytes:", os.path.getsize(p))
+          PY
+      - name: Upload social preview image
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-og-preview
+          path: ${{ runner.temp }}/og-preview/og-preview.png
+          if-no-files-found: error
+
   deploy-pages:
     needs: [check, install-and-run, site-devices]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
@@ -446,6 +484,15 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Download generated social preview
+        uses: actions/download-artifact@v4
+        with:
+          name: site-og-preview
+          path: site
+      - name: Verify deployable social preview
+        run: |
+          test -f site/index.html
+          test -s site/og-preview.png
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
