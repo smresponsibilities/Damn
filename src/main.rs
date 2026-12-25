@@ -45,7 +45,8 @@ fn main() -> ExitCode {
             "--duration" | "-d" => {
                 let value = args.next().and_then(|v| v.parse::<f64>().ok());
                 match value {
-                    Some(v) if (0.0..=86400.0).contains(&v) => match Duration::try_from_secs_f64(v) {
+                    Some(v) if (0.0..=86400.0).contains(&v) => match Duration::try_from_secs_f64(v)
+                    {
                         Ok(duration) => config.duration = duration,
                         Err(_) => return error("invalid --duration"),
                     },
