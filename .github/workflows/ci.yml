@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -21,7 +21,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.head_ref || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -34,7 +33,7 @@ jobs:
       - name: Package contents
         run: cargo package --list --allow-dirty
       - name: Publish dry-run
-        run: cargo publish --dry-run --allow-dirty
+        run: cargo publish --dry-run
 
   install-and-run:
     strategy:
@@ -224,6 +223,137 @@ jobs:
           } finally {
               if (-not $p.HasExited) { $p.Kill() }
           }
+
+      - name: Linux GTK3 Cairo live pixel and animation proof
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb python3-gi python3-gi-cairo gir1.2-gtk-3.0 imagemagick python3-pil
+          mkdir -p "$RUNNER_TEMP/native-linux"
+          Xvfb :99 -screen 0 1280x720x24 >/dev/null 2>&1 &
+          XVFB_PID=$!
+          trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
+          sleep 2
+          BIN="$RUNNER_TEMP/damn-root/bin/just-damn"
+          DISPLAY=:99 "$BIN" --duration 3.5 --opaque --interval 120 --max-hits 16 &
+          APP_PID=$!
+          sleep 0.45
+          DISPLAY=:99 import -window root "$RUNNER_TEMP/native-linux/native-overlay-linux-early.png"
+          sleep 1.9
+          DISPLAY=:99 import -window root "$RUNNER_TEMP/native-linux/native-overlay-linux-late.png"
+          wait "$APP_PID"
+          python3 - "$RUNNER_TEMP/native-linux/native-overlay-linux-early.png" "$RUNNER_TEMP/native-linux/native-overlay-linux-late.png" <<'PY'
+          from PIL import Image
+          import sys
+          def measure(path):
+              fg = bg = 0
+              for r, g, b in Image.open(path).convert("RGB").getdata():
+                  if abs(r-9) <= 8 and abs(g-9) <= 8 and abs(b-11) <= 8:
+                      bg += 1
+                  elif (r >= 210 and g >= 210 and b >= 200) or (r >= 215 and g <= 90 and b <= 70) or (r >= 195 and g >= 220 and b <= 95):
+                      fg += 1
+              return fg, bg
+          early, _ = measure(sys.argv[1])
+          late, bg = measure(sys.argv[2])
+          print(f"native Linux pixels: early_fg={early}, late_fg={late}, bg={bg}")
+          if bg < 10000 or late < 500 or late <= early:
+              raise SystemExit("native Linux overlay blank, missing dark background, or not growing")
+          PY
+          DISPLAY=:99 "$BIN" --duration 0.6 --interval 120 --max-hits 6
+
+      - name: Upload native Linux screenshots
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-overlay-linux
+          path: ${{ runner.temp }}/native-linux/*.png
+          if-no-files-found: error
+
+      - name: Windows composited native screenshot pixel and animation proof
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Type -ReferencedAssemblies System.Drawing @"
+          using System;
+          using System.Drawing;
+          using System.Drawing.Imaging;
+          using System.Runtime.InteropServices;
+          public static class NativeShot {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct RECT { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+              public static extern IntPtr FindWindowW(string cls, string title);
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+              [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+              [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+              [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+              [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr dest, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint op);
+              public static int Capture(IntPtr hwnd, string path, bool direct) {
+                  RECT r;
+                  if (!GetWindowRect(hwnd, out r)) throw new Exception("GetWindowRect failed");
+                  int w = r.Right-r.Left, h = r.Bottom-r.Top;
+                  using (var bmp = new Bitmap(w,h,PixelFormat.Format32bppArgb)) {
+                      using (var g = Graphics.FromImage(bmp)) {
+                          var dst = g.GetHdc();
+                          try {
+                              if (direct) {
+                                  if (!PrintWindow(hwnd,dst,2u) && !PrintWindow(hwnd,dst,0u)) throw new Exception("PrintWindow failed");
+                              } else {
+                                  var src = GetDC(IntPtr.Zero);
+                                  try { if (!BitBlt(dst,0,0,w,h,src,r.Left,r.Top,0x40CC0020u)) throw new Exception("BitBlt failed"); }
+                                  finally { ReleaseDC(IntPtr.Zero,src); }
+                              }
+                          } finally { g.ReleaseHdc(dst); }
+                      }
+                      bmp.Save(path,ImageFormat.Png);
+                      int count=0;
+                      for (int y=0;y<h;y++) for (int x=0;x<w;x++) {
+                          var p=bmp.GetPixel(x,y);
+                          if ((p.R>=210 && p.G>=210 && p.B>=200) || (p.R>=215 && p.G<=90 && p.B<=70) || (p.R>=195 && p.G>=220 && p.B<=95)) count++;
+                      }
+                      return count;
+                  }
+              }
+          }
+          "@
+          $dir = Join-Path $env:RUNNER_TEMP "native-windows"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $bin = Join-Path $env:RUNNER_TEMP "damn-root/bin/just-damn.exe"
+          function Wait-Hwnd {
+              for ($i=0; $i -lt 40; $i++) {
+                  $h=[NativeShot]::FindWindowW("JustDamnOverlayWindow","just-damn")
+                  if ($h -ne [IntPtr]::Zero) { return $h }
+                  Start-Sleep -Milliseconds 100
+              }
+              throw "native overlay HWND missing"
+          }
+          $p=Start-Process $bin -ArgumentList "--duration","12","--opaque","--block-clicks","--interval","120" -PassThru
+          try {
+              $h=Wait-Hwnd
+              Start-Sleep -Milliseconds 250
+              $early=[NativeShot]::Capture($h,(Join-Path $dir "native-overlay-windows-opaque-early.png"),$false)
+              Start-Sleep -Milliseconds 1800
+              $late=[NativeShot]::Capture($h,(Join-Path $dir "native-overlay-windows-opaque-late.png"),$false)
+              Write-Host "Windows native opaque early_fg=$early late_fg=$late"
+              if ($late -lt 500 -or $late -le $early) { throw "Native opaque overlay blank or animation not growing" }
+          } finally { if (-not $p.HasExited) { $p.Kill() } }
+          $p=Start-Process $bin -ArgumentList "--duration","12","--interval","120" -PassThru
+          try {
+              $h=Wait-Hwnd
+              Start-Sleep -Milliseconds 1200
+              $fg=[NativeShot]::Capture($h,(Join-Path $dir "native-overlay-windows-transparent.png"),$true)
+              Write-Host "Windows native transparent fg_pixels=$fg"
+              if ($fg -lt 500) { throw "Native transparent overlay blank" }
+          } finally { if (-not $p.HasExited) { $p.Kill() } }
+
+      - name: Upload native Windows screenshots
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-overlay-windows
+          path: ${{ runner.temp }}/native-windows/*.png
+          if-no-files-found: error
+
       - name: Consumer library project
         run: |
           cargo new "$RUNNER_TEMP/damn-consumer" --bin
