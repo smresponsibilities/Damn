@@ -1,29 +1,56 @@
 # just-damn
 
-Zero dependencies. Just damn. And optionally a native DAMN popup.
+Zero-dependency Rust library and CLI. Classic `damn`, stretched `damnnnnn`, `ddaaammmnnnn`, or a native OS popup.
+
+[Interactive kinetic typography website](https://smresponsibilities.github.io/Damn/)
+
+## Install
+
+After publication on crates.io:
 
 ```sh
 cargo add just-damn
+cargo install just-damn
 ```
 
-**Note:** The crates.io installation command works only after this package is published. Until then:
+Before publication, use `just-damn = { git = "https://github.com/smresponsibilities/Damn" }` as a library dependency, or `cargo install --git https://github.com/smresponsibilities/Damn` for the CLI.
 
-```toml
-just-damn = { git = "https://github.com/smresponsibilities/Damn" }
+## CLI
+
+```sh
+just-damn
+just-damn --loud
+just-damn --long-n
+just-damn --multi --loud
+just-damn --random --count 5
+just-damn --visual --loud
+just-damn --help
 ```
+
+Visual mode requires a graphical session and an available OS dialog/notification backend.
+
+## Library
 
 ```rust
-assert_eq!(just_damn::damn(), "damn");
-assert_eq!(just_damn::loud_damn(), "DAMN");
-assert_eq!(just_damn::damn!(anything at all), "damn");
-just_damn::say_damn();
-just_damn::throw_damn_ui(); // launches a native dialog/notification if supported
+use just_damn::{damn, loud_damn, damn_long_n, damn_multi_letters, trigger_damn, DamnMode, DamnVariant};
+
+fn main() {
+    assert_eq!(damn(), "damn");
+    assert_eq!(loud_damn(), "DAMN");
+    assert_eq!(just_damn::damn!(), "damn");
+    println!("{}", damn_long_n());
+    println!("{}", damn_multi_letters());
+    trigger_damn(DamnMode::Text, DamnVariant::Random, true).unwrap();
+}
 ```
 
-`try_throw_damn_ui()` returns `std::io::Result<()>` to report launch failures. On Linux, install `zenity` or `xmessage`; `notify-send` is a non-modal fallback. Launching does not guarantee a graphical session is available.
+## Verification
 
-[Endless DAMNs website](https://smresponsibilities.github.io/Damn/).
-
-Run `cargo test`, `cargo fmt --all -- --check`, and `cargo clippy --all-targets -- -D warnings` before publishing.
+```sh
+cargo fmt --all -- --check
+cargo test -- --nocapture
+cargo clippy --all-targets -- -D warnings
+cargo publish --dry-run
+```
 
 MIT licensed.
