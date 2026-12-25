@@ -508,50 +508,14 @@ else:
 }
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::*;
-    use std::process::Command;
-    pub fn run(c: &OverlayConfig) -> io::Result<()> {
-        let script = r#"ObjC.import("AppKit");
-function run(argv) {
- var app=$.NSApplication.sharedApplication;
- app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
- var wins=[];
- var screens=ObjC.unwrap($.NSScreen.screens)||[];
- for(var i=0;i<screens.length;i++){
-  var frame=screens[i].frame;
-  var w=$.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(frame,$.NSWindowStyleMaskBorderless,$.NSBackingStoreBuffered,false);
-  w.setLevel($.NSScreenSaverWindowLevel);
-  w.setOpaque(false);
-  w.setBackgroundColor($.NSColor.clearColor);
-  w.setIgnoresMouseEvents(argv[1]==="1");
-  w.setCollectionBehavior($.NSWindowCollectionBehaviorCanJoinAllSpaces|$.NSWindowCollectionBehaviorFullScreenAuxiliary);
-  w.orderFrontRegardless();
-  wins.push(w);
- }
- var start=Date.now(),duration=Number(argv[0]);
- if(!Number.isFinite(duration)||duration<=0)return;
- while(Date.now()-start<duration){
-  if($.CGEventSourceKeyState($.kCGEventSourceStateCombinedSessionState,53))break;
-  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.033));
- }
- for(var j=0;j<wins.length;j++)wins[j].orderOut(null);
-}"#;
-        let status = Command::new("osascript")
-            .args([
-                "-l",
-                "JavaScript",
-                "-e",
-                script,
-                "--",
-                &c.duration.as_millis().to_string(),
-                if c.click_through { "1" } else { "0" },
-            ])
-            .status()?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!("osascript exited with {status}")))
-        }
+    use super::OverlayConfig;
+    use std::io;
+
+    pub fn run(_: &OverlayConfig) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "full-screen overlay is not yet verified on macOS; use --text or --popup",
+        ))
     }
 }
 #[cfg(not(any(unix, target_os = "windows")))]
