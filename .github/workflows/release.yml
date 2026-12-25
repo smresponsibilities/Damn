@@ -27,7 +27,7 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --all-targets -- -D warnings
           cargo test -- --nocapture
-          cargo publish --dry-run
+          cargo publish --dry-run --allow-dirty
 
   publish:
     needs: verify
