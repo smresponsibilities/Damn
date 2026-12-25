@@ -41,6 +41,7 @@ pub fn run_overlay(config: &OverlayConfig) -> io::Result<()> {
 #[cfg(target_os = "windows")]
 mod imp {
     use super::*;
+    use std::cell::RefCell;
     use std::ptr::null;
     use std::time::Instant;
     #[link(name = "user32")]
@@ -131,6 +132,7 @@ mod imp {
         fn FillRect(dc: isize, rect: *const Rect, brush: isize) -> i32;
     }
     #[repr(C)]
+    #[allow(dead_code)]
     struct Rect {
         left: i32,
         top: i32,
@@ -138,6 +140,7 @@ mod imp {
         bottom: i32,
     }
     #[repr(C)]
+    #[allow(dead_code)]
     struct PaintStruct {
         hdc: isize,
         erase: i32,
@@ -151,6 +154,7 @@ mod imp {
         fn GetModuleHandleW(name: *const u16) -> isize;
     }
     #[repr(C)]
+    #[allow(dead_code)]
     struct WndClass {
         style: u32,
         proc: unsafe extern "system" fn(isize, u32, usize, isize) -> isize,
@@ -164,6 +168,7 @@ mod imp {
         name: *const u16,
     }
     #[repr(C)]
+    #[allow(dead_code)]
     struct Msg {
         hwnd: isize,
         message: u32,
@@ -173,7 +178,6 @@ mod imp {
         x: i32,
         y: i32,
     }
-    use std::cell::RefCell;
     const COLOR_KEY: u32 = 0x00030102;
     const INK: u32 = 0x00ecf2f4;
     const RED: u32 = 0x00172eff;
