@@ -14,27 +14,43 @@ Zero-dependency Rust library and CLI: classic `damn`, stretched variants, text o
 
 This is a **website screenshot**, not a native desktop overlay screenshot. Post-release CI also uploads desktop, tablet, and mobile screenshots as downloadable artifacts. The image is generated from the real `site/` source in Chromium; the README image appears after the screenshot publishing job succeeds.
 
-## Install (v0.2.1 candidate — not published)
+## Install v0.2.1
 
 Requires Rust/Cargo ([rustup.rs](https://rustup.rs/)):
 
 ```sh
-cargo install just-damn
+cargo install just-damn --version 0.2.1 --locked
 just-damn --version
 just-damn --help
 ```
 
-For a Rust project: `cargo add just-damn`. The v0.2.1 overlay is currently under review; these registry commands install the published version, not the PR candidate.
+For a Rust project: `cargo add just-damn@0.2.1`. These commands install the published crates.io package rather than a repository checkout.
 
-## Native overlay platform support (v0.2.1 candidate)
+## Native overlay platform support (v0.2.1)
 
 | Platform | Full-screen overlay | Text | Popup |
 | --- | --- | --- | --- |
-| Windows | Win32 layered GDI renderer; CI validation pending physical desktop acceptance | Supported | Supported |
+| Windows | Win32 layered GDI renderer; automated Windows checks passed, physical desktop acceptance recommended | Supported | Supported |
 | Linux | GTK3/Cairo (requires python3-gi, python3-gi-cairo, gir1.2-gtk-3.0); click-through fails closed when unavailable | Supported | zenity / notify-send |
 | macOS | Unsupported; fails closed (use --text or --popup) | Supported | osascript |
 
 The interactive website and its social preview are **browser renderings**, not native Windows/Linux desktop overlay screenshots. Native overlay PNGs are captured separately in CI artifacts.
+
+### Windows PowerShell quick test
+
+```powershell
+cargo install just-damn --version 0.2.1 --locked --force
+just-damn --version
+just-damn --text --loud
+just-damn --duration 12 --interval 120
+just-damn --duration 12 --interval 120 --opaque --block-clicks
+```
+
+The first overlay should let mouse clicks reach the application beneath it. The blocking overlay should intercept clicks. Test **Esc**, repeated launches, and multiple monitors; avoid `--no-esc` during manual testing. Automated CI does not replace physical desktop acceptance.
+
+### LinkedIn / website preview
+
+The [live website](https://smresponsibilities.github.io/Damn/) advertises an [Open Graph image](https://smresponsibilities.github.io/Damn/og-preview.png). To refresh LinkedIn's cached preview, paste the website URL into [LinkedIn Post Inspector](https://www.linkedin.com/post-inspector/). If no image appears, verify the PNG URL returns HTTP 200 and rerun the [CI and Pages deployment](https://github.com/smresponsibilities/Damn/actions/workflows/ci.yml). The website preview is not a screenshot of the native overlay.
 
 ## Run it locally
 
@@ -95,6 +111,10 @@ fn main() {
     trigger_damn(DamnMode::Text, DamnVariant::Random, true).unwrap();
 }
 ```
+
+## Release verification status
+
+The [v0.2.1 recovery publication run](https://github.com/smresponsibilities/Damn/actions/runs/51819486024) passed. The [GitHub v0.2.1 release](https://github.com/smresponsibilities/Damn/releases/tag/v0.2.1) exists. Binary assets and full post-release acceptance must be verified separately; a green screenshot-only run does not prove registry or release-asset checks passed. See the [post-release acceptance workflow](https://github.com/smresponsibilities/Damn/actions/workflows/post-release.yml).
 
 ## Verify from source
 
