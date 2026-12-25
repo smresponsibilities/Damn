@@ -114,7 +114,7 @@ fn main() {
 
 ## Release verification status
 
-The [v0.2.1 recovery publication run](https://github.com/smresponsibilities/Damn/actions/runs/51819486024) passed. The [GitHub v0.2.1 release](https://github.com/smresponsibilities/Damn/releases/tag/v0.2.1) exists. Binary assets and full post-release acceptance must be verified separately; a green screenshot-only run does not prove registry or release-asset checks passed. See the [post-release acceptance workflow](https://github.com/smresponsibilities/Damn/actions/workflows/post-release.yml).
+**Done:** v0.2.1 crate publication recovery passed ([successful run](https://github.com/smresponsibilities/Damn/actions/runs/51819486024)); the [GitHub v0.2.1 release](https://github.com/smresponsibilities/Damn/releases/tag/v0.2.1) exists and CI and Pages passed. **In progress:** the [binary release recovery run](https://github.com/smresponsibilities/Damn/actions/runs/51820566107) has been launched. Binary assets and full [post-release acceptance](https://github.com/smresponsibilities/Damn/actions/workflows/post-release.yml) are not yet confirmed; do not interpret a screenshot-only green run as full acceptance.
 
 ## Verify from source
 
