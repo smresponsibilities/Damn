@@ -1,16 +1,56 @@
-name: Rust CI
+name: Damn CI & Pages
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: damn-ci-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  test:
+  rust-crate:
+    name: Rust Crate CI
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - run: cargo fmt --all -- --check
-      - run: cargo test --all-targets
-      - run: cargo test --doc
-      - run: cargo clippy --all-targets -- -D warnings
+      - name: Cargo check
+        run: cargo check
+      - name: Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Cargo tests with visible stdout
+        run: cargo test -- --nocapture
+      - name: Documentation tests
+        run: cargo test --doc
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+  deploy-site:
+    name: Deploy Website to GitHub Pages
+    needs: rust-crate
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify site
+        run: test -s site/index.html && echo "Site ready: damn"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./site
+      - id: deployment
+        uses: actions/deploy-pages@v4
