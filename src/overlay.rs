@@ -84,6 +84,9 @@ mod imp {
         fn CreateCompatibleBitmap(hdc: isize, width: i32, height: i32) -> isize;
         fn BitBlt(dest: isize, x: i32, y: i32, width: i32, height: i32, src: isize, sx: i32, sy: i32, rop: u32) -> i32;
         fn DeleteObject(object: isize) -> i32;
+        fn CreatePen(style: i32, width: i32, color: u32) -> isize;
+        fn Ellipse(dc: isize, left: i32, top: i32, right: i32, bottom: i32) -> i32;
+        fn GetStockObject(index: i32) -> isize;
         fn SetTextColor(dc: isize, color: u32) -> u32;
         fn SetBkMode(dc: isize, mode: i32) -> i32;
         fn CreateFontW(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, output: u32, clip: u32, quality: u32, pitch: u32, face: *const u16) -> isize;
@@ -130,49 +133,121 @@ mod imp {
         x: i32,
         y: i32,
     }
+    use std::cell::RefCell;
+    const COLOR_KEY: u32 = 0x00030102;
+    const INK: u32 = 0x00ecf2f4;
+    const RED: u32 = 0x00172eff;
+    const ACID: u32 = 0x003dffe5;
+    struct Hit {
+        word: Vec<u16>,
+        x: i32,
+        y: i32,
+        size: i32,
+        rotation: i32,
+        color: u32,
+        stamp: bool,
+        born: Instant,
+    }
+    struct OverlayState {
+        hits: Vec<Hit>,
+        config: OverlayConfig,
+        started: Instant,
+        last_spawn: Instant,
+        width: i32,
+        height: i32,
+        sequence: usize,
+    }
+    thread_local! {
+        static STATE: RefCell<Option<OverlayState>> = const { RefCell::new(None) };
+    }
+    fn spawn_hit(state: &mut OverlayState) {
+        let n = state.sequence;
+        let span = state.config.max_font_size.max(state.config.min_font_size).max(12)
+            - state.config.min_font_size.min(state.config.max_font_size).max(12);
+        let min = state.config.min_font_size.min(state.config.max_font_size).max(12);
+        let size = (min + ((n as u32).wrapping_mul(37) % (span + 1))) as i32;
+        let word = crate::damn_variant(state.config.variant, state.config.loud.unwrap_or(true));
+        let color = match n % 5 { 0 => RED, 1 => INK, 2 => ACID, 3 => INK, _ => RED };
+        let x = 24 + ((n as i32).wrapping_mul(239).wrapping_add(71)).rem_euclid((state.width - 180).max(1));
+        let y = 24 + ((n as i32).wrapping_mul(151).wrapping_add(49)).rem_euclid((state.height - 150).max(1));
+        state.hits.push(Hit {
+            word: word.encode_utf16().collect(),
+            x, y, size, rotation: ((n as i32 * 17) % 35 - 17) * 10,
+            color, stamp: n % 7 == 2, born: Instant::now(),
+        });
+        let max_hits = state.config.max_hits.max(1);
+        if state.hits.len() > max_hits { state.hits.drain(..state.hits.len() - max_hits); }
+        state.sequence += 1;
+        state.last_spawn = Instant::now();
+    }
+    unsafe fn paint_overlay(hwnd: isize) {
+        let mut ps: PaintStruct = std::mem::zeroed();
+        let dc = BeginPaint(hwnd, &mut ps);
+        if dc == 0 { return; }
+        STATE.with(|cell| {
+            let borrowed = cell.borrow();
+            if let Some(state) = borrowed.as_ref() {
+                let mem = CreateCompatibleDC(dc);
+                if mem != 0 {
+                    let bitmap = CreateCompatibleBitmap(dc, state.width, state.height);
+                    if bitmap != 0 {
+                        let old_bitmap = SelectObject(mem, bitmap);
+                        if old_bitmap != 0 {
+                            let bg = CreateSolidBrush(if state.config.opaque { 0x000b0909 } else { COLOR_KEY });
+                            if bg != 0 {
+                                FillRect(mem, &Rect { left:0, top:0, right:state.width, bottom:state.height }, bg);
+                                DeleteObject(bg);
+                            }
+                            SetBkMode(mem, 1);
+                            let face = wide("Impact");
+                            for hit in &state.hits {
+                                let font = CreateFontW(-hit.size, 0, hit.rotation, hit.rotation, 900, 0, 0, 0, 1, 0, 0, if state.config.opaque { 4 } else { 3 }, 0, face.as_ptr());
+                                if font == 0 { continue; }
+                                let old_font = SelectObject(mem, font);
+                                if old_font != 0 {
+                                    if hit.stamp {
+                                        let stamp = CreateSolidBrush(ACID);
+                                        if stamp != 0 {
+                                            FillRect(mem, &Rect { left:hit.x - 6, top:hit.y - 6, right:hit.x + hit.size * 3, bottom:hit.y + hit.size + 6 }, stamp);
+                                            DeleteObject(stamp);
+                                        }
+                                        SetTextColor(mem, 0x000b0909);
+                                    } else {
+                                        SetTextColor(mem, hit.color);
+                                    }
+                                    TextOutW(mem, hit.x, hit.y, hit.word.as_ptr(), hit.word.len() as i32);
+                                    SelectObject(mem, old_font);
+                                }
+                                DeleteObject(font);
+                                let elapsed = hit.born.elapsed().as_millis() as i32;
+                                if elapsed < 320 {
+                                    let radius = 12 + elapsed * 2 / 3;
+                                    let pen = CreatePen(0, 3, hit.color);
+                                    if pen != 0 {
+                                        let old_pen = SelectObject(mem, pen);
+                                        let hollow = GetStockObject(5);
+                                        let old_brush = if hollow != 0 { SelectObject(mem, hollow) } else { 0 };
+                                        Ellipse(mem, hit.x - radius, hit.y - radius, hit.x + radius, hit.y + radius);
+                                        if old_brush != 0 { SelectObject(mem, old_brush); }
+                                        if old_pen != 0 { SelectObject(mem, old_pen); }
+                                        DeleteObject(pen);
+                                    }
+                                }
+                            }
+                            BitBlt(dc, 0, 0, state.width, state.height, mem, 0, 0, 0x00cc0020);
+                            SelectObject(mem, old_bitmap);
+                        }
+                        DeleteObject(bitmap);
+                    }
+                    DeleteDC(mem);
+                }
+            }
+        });
+        EndPaint(hwnd, &ps);
+    }
     unsafe extern "system" fn proc(hwnd: isize, msg: u32, w: usize, l: isize) -> isize {
         match msg {
-            0x000f => {
-                let mut ps: PaintStruct = std::mem::zeroed();
-                let dc = BeginPaint(hwnd, &mut ps);
-                if dc != 0 {
-                    let mem = CreateCompatibleDC(dc);
-                    if mem != 0 {
-                        let width = GetSystemMetrics(0).max(1);
-                        let height = GetSystemMetrics(1).max(1);
-                        let bitmap = CreateCompatibleBitmap(dc, width, height);
-                        if bitmap != 0 {
-                            let old = SelectObject(mem, bitmap);
-                            if old != 0 {
-                                let brush = CreateSolidBrush(0x00030102);
-                                if brush != 0 {
-                                    FillRect(mem, &Rect { left:0, top:0, right:width, bottom:height }, brush);
-                                    DeleteObject(brush);
-                                }
-                                let word = wide("DAMN");
-                                let face = wide("Impact");
-                                let font = CreateFontW(-120, 0, 0, 0, 900, 0, 0, 0, 1, 0, 0, 3, 0, face.as_ptr());
-                                if font != 0 {
-                                    let prev = SelectObject(mem, font);
-                                    if prev != 0 {
-                                        SetBkMode(mem, 1);
-                                        SetTextColor(mem, 0x00172eff);
-                                        TextOutW(mem, width / 3, height / 2, word.as_ptr(), (word.len() - 1) as i32);
-                                        SelectObject(mem, prev);
-                                    }
-                                    DeleteObject(font);
-                                }
-                                BitBlt(dc, 0, 0, width, height, mem, 0, 0, 0x00cc0020);
-                                SelectObject(mem, old);
-                            }
-                            DeleteObject(bitmap);
-                        }
-                        DeleteDC(mem);
-                    }
-                    EndPaint(hwnd, &ps);
-                }
-                0
-            }
+            0x000f => { paint_overlay(hwnd); 0 }
             0x0010 => { DestroyWindow(hwnd); 0 }
             0x0002 => { PostQuitMessage(0); 0 }
             0x0100 if w == 27 => { DestroyWindow(hwnd); 0 }
@@ -195,24 +270,42 @@ mod imp {
             let height = GetSystemMetrics(1).max(1);
             let hwnd = CreateWindowExW(ex, name.as_ptr(), title.as_ptr(), 0x80000000, 0, 0, width, height, 0, 0, instance, null());
             if hwnd == 0 { return Err(io::Error::last_os_error()); }
-            let ok = if c.opaque { SetLayeredWindowAttributes(hwnd, 0, 255, 2) } else { SetLayeredWindowAttributes(hwnd, 0x00030102, 0, 1) };
+            let ok = if c.opaque { SetLayeredWindowAttributes(hwnd, 0, 255, 2) } else { SetLayeredWindowAttributes(hwnd, COLOR_KEY, 0, 1) };
             if ok == 0 { let err = io::Error::last_os_error(); DestroyWindow(hwnd); return Err(err); }
+            let started = Instant::now();
+            STATE.with(|cell| {
+                let mut state = OverlayState { hits: Vec::new(), config: c.clone(), started, last_spawn: started, width, height, sequence:0 };
+                spawn_hit(&mut state);
+                *cell.borrow_mut() = Some(state);
+            });
             SetWindowPos(hwnd, -1, 0, 0, width, height, 0x0040 | if c.click_through {0x0010} else {0});
             ShowWindow(hwnd, if c.click_through {4} else {5});
             InvalidateRect(hwnd, null(), 0);
             UpdateWindow(hwnd);
-            let start = Instant::now();
             let mut msg: Msg = std::mem::zeroed();
-            while start.elapsed() < c.duration {
+            while started.elapsed() < c.duration {
                 while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
-                    if msg.message == 0x0012 { return Ok(()); }
+                    if msg.message == 0x0012 { STATE.with(|cell| *cell.borrow_mut() = None); return Ok(()); }
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
                 if c.esc_to_exit && GetAsyncKeyState(27) < 0 { break; }
+                let changed = STATE.with(|cell| {
+                    let mut borrowed = cell.borrow_mut();
+                    if let Some(state) = borrowed.as_mut() {
+                        if state.last_spawn.elapsed() >= c.interval.max(Duration::from_millis(20)) {
+                            spawn_hit(state);
+                            return true;
+                        }
+                        return state.hits.iter().any(|h| h.born.elapsed() < Duration::from_millis(320));
+                    }
+                    false
+                });
+                if changed { InvalidateRect(hwnd, null(), 0); }
                 std::thread::sleep(Duration::from_millis(20));
             }
             DestroyWindow(hwnd);
+            STATE.with(|cell| *cell.borrow_mut() = None);
         }
         Ok(())
     }
