@@ -237,12 +237,12 @@ jobs:
           DISPLAY=:99 xcompmgr -c >/tmp/just-damn-compositor.log 2>&1 &
           sleep 2
           BIN="$RUNNER_TEMP/damn-root/bin/just-damn"
-          DISPLAY=:99 "$BIN" --duration 3.5 --opaque --interval 120 --max-hits 16 &
+          DISPLAY=:99 "$BIN" --duration 15 --opaque --interval 800 --max-hits 16 &
           APP_PID=$!
-          sleep 0.45
+          sleep 6
           DISPLAY=:99 xwininfo -root -tree
           DISPLAY=:99 import -window root "$RUNNER_TEMP/native-linux/native-overlay-linux-early.png"
-          sleep 1.9
+          sleep 3.5
           DISPLAY=:99 import -window root "$RUNNER_TEMP/native-linux/native-overlay-linux-late.png"
           wait "$APP_PID"
           python3 - "$RUNNER_TEMP/native-linux/native-overlay-linux-early.png" "$RUNNER_TEMP/native-linux/native-overlay-linux-late.png" <<'PY'
