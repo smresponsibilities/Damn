@@ -91,8 +91,6 @@ mod imp {
     }
     #[link(name = "user32")]
     extern "system" {
-        fn GetDC(hwnd: isize) -> isize;
-        fn ReleaseDC(hwnd: isize, dc: isize) -> i32;
         fn FillRect(dc: isize, rect: *const Rect, brush: isize) -> i32;
     }
     #[repr(C)]
